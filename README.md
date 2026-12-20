@@ -1,6 +1,6 @@
 # Platform
 
-基于数据中心的 Web 可视化开发平台。页面、组件、后端模块、接口、定时任务、数据模型都是数据中心里的记录；客户端启动时先加载数据，再组装成 React 应用并渲染。仓库里不包含任何写死的业务页面。
+基于数据中心的 Web 可视化开发平台。页面、共享代码（模块）、接口、定时任务、数据模型都是数据中心里的记录；客户端启动时先加载数据，再组装成 React 应用并渲染。仓库里不包含任何写死的业务页面。
 
 ## 快速开始
 
@@ -41,9 +41,9 @@ packages/
 
 ## 运行机制
 
-- **运行时**：维护数据中心与数据库；按文件路径加载模块；把 HTTP 请求分发给绑定的接口函数；按 cron 表达式调度绑定的任务；用 esbuild 编译前端页面和组件，通过 `/__platform/bootstrap` 下发给客户端；托管客户端和管理后台。
-- **客户端**：页面打开时先 `GET /__platform/bootstrap`，拿到页面/组件文件（已编译成 CJS）。`createLoader` 把它们注册为可按路径 `require` 的模块；`app.tsx` 用页面配置生成 React Router 路由表，然后交给 React 渲染。未匹配的路径显示 404。
-- **管理后台**：顶栏导航（页面、组件、接口、定时任务、代码、数据库），浅色界面。页面、组件、接口、定时任务都通过 Monaco 代码编辑器编辑；「代码」是合并后的文件树，也是编写共享代码的位置；「数据库」管理模型定义与数据。
+- **运行时**：维护数据中心与数据库；按文件路径加载模块；把 HTTP 请求分发给绑定的接口函数；按 cron 表达式调度绑定的任务；用 esbuild 编译前端页面和共享代码，通过 `/__platform/bootstrap` 下发给客户端；托管客户端和管理后台。
+- **客户端**：页面打开时先 `GET /__platform/bootstrap`，拿到页面与共享代码文件（已编译成 CJS）。`createLoader` 把它们注册为可按路径 `require` 的模块；`app.tsx` 用页面配置生成 React Router 路由表，然后交给 React 渲染。未匹配的路径显示 404。
+- **管理后台**：顶栏导航（页面、接口、定时任务、代码、数据库），浅色界面。页面、接口、定时任务都通过 Monaco 代码编辑器编辑；「代码」是合并后的文件树，也是编写共享代码（组件、工具函数、后端模块）的位置；「数据库」管理模型定义与数据。
 
 ## 数据模型
 
@@ -51,17 +51,18 @@ packages/
 
 | type | name | config | code |
 | --- | --- | --- | --- |
-| `page` | 前端文件路径（如 `pages/home.jsx`） | `{ route, title }` | React 页面组件（JSX） |
-| `component` | 前端文件路径（如 `components/Badge.jsx`） | `{}` | React 组件（JSX） |
-| `module` | 后端文件路径（如 `lib/todos.js`） | `{}` | CommonJS 共享模块 |
+| `page` | 文件路径（如 `pages/home.jsx`） | `{ route, title }` | React 页面组件（JSX） |
+| `module` | 共享代码文件路径（如 `components/Badge.jsx`、`lib/todos.js`） | `{}` | CommonJS；前端共享代码可用 JSX |
 | `endpoint` | 后端文件路径（如 `api/hello.js`） | `{ method, path, handler }` | CommonJS，导出处理函数 |
 | `cron` | 后端文件路径（如 `jobs/heartbeat.js`） | `{ schedule, handler, enabled }` | CommonJS，导出任务函数 |
 | `model` | 模型名（如 `todos`） | `{ fields: [{ name, type, label?, required?, default? }] }` | — |
 
-**文件空间**：`page / component / module / endpoint / cron` 共用同一个虚拟文件空间，文件路径全局唯一（不能有两个不同类型的同名文件）。前后端不强制目录前缀，由用户自行约定分离；运行时按环境使用自己的文件池：
+**文件空间**：`page / module / endpoint / cron` 共用同一个虚拟文件空间，文件路径全局唯一。组件不再单独成类——共享组件、hooks、工具函数都是 `module` 文件。前后端不强制目录前缀，由用户自行约定分离；运行时按环境使用自己的文件池：
 
-- 前端文件池：`page`、`component`，可在浏览器端 `require`；
-- 后端文件池：`module`、`endpoint`、`cron`，可在 Node 端 `require`。
+- 前端文件池：`page` + `module`（前端共享代码，如 React 组件 `components/Badge.jsx`、工具 `utils/format.jsx`），可在浏览器端 `require`；
+- 后端文件池：`module` + `endpoint` + `cron`（如 `lib/todos.js`、`api/*.js`、`jobs/*.js`），可在 Node 端 `require`。
+
+同一份 `module` 文件会经 esbuild 编译后随 bootstrap 下发，也原样进入后端文件池。约定前端共享代码用 `.jsx`（可写 JSX），后端共享代码用 `.js`（纯 CJS），不要跨环境 `require`。
 
 文件路径规则：以 `.js` 或 `.jsx` 结尾，每段只含字母、数字、`_`、`.`、`-`，不能有 `.`/`..` 段；`db.js` 与 `db/index.js` 为保留名（对应虚拟模块 `db`）。
 
@@ -74,15 +75,23 @@ packages/
 
 模型的数据行单独保存在数据库（`data/db.json`），行结构为 `{ id, ...字段, createdAt, updatedAt }`。
 
-## 客户端代码（页面与组件）
+## 客户端代码（页面与共享代码）
 
-页面和组件是 JSX + CJS。服务端用 esbuild 转成 CJS 下发，浏览器端 `loader.ts` 用 `new Function` 执行。可 `require`：
+页面（`page`）和前端共享代码（`module` 文件，通常是 React 组件、hooks 或工具函数）都是 JSX + CJS。服务端用 esbuild 转成 CJS 下发，浏览器端 `loader.ts` 用 `new Function` 执行。可 `require`：
 
 - `react`（React 18，hooks 等）
 - `react-router-dom`（`Link`、`useNavigate`、`useParams`、`useSearchParams` 等）
 - `runtime`：`{ api, h, React }`。`api(path, { method, query, body, headers })` 封装 `fetch`，解析 JSON，非 2xx 抛出带 `status` 的 `Error`
-- 前端文件空间中的其他文件：相对路径 `require('../components/Badge')` 或根路径 `require('components/Badge')`；省略扩展名时依次尝试 `.jsx`、`.js`、`/index.jsx`、`/index.js`
-- 页面/组件默认导出组件：`module.exports = 函数组件`
+- 前端文件空间中的其他文件（`page` 或 `module`）：相对路径 `require('../components/Badge')` 或根路径 `require('components/Badge')`；省略扩展名时依次尝试 `.jsx`、`.js`、`/index.jsx`、`/index.js`
+- 页面默认导出 React 组件：`module.exports = 函数组件`
+
+示例中的 `components/Badge.jsx` 就是一个共享 `module` 文件：
+
+```jsx
+module.exports = function Badge({ children }) {
+  return <span className="badge">{children}</span>;
+};
+```
 
 示例（`pages/about.jsx`）：
 
@@ -106,7 +115,7 @@ module.exports = function About() {
 
 ## 后端模块（CJS 模块系统）
 
-后端逻辑不运行在常规 Node 应用里。后端文件池中的每个文件（`module`、`endpoint`、`cron` 记录）都是普通 CJS 模块：
+后端逻辑不运行在常规 Node 应用里。后端文件池中的每个文件（`module`、`endpoint`、`cron` 记录）都是普通 CJS 模块（前端共享组件同样是 `module` 文件，但不会在后端被 `require`）：
 
 - 用 CommonJS 写法：`exports.foo = ...`、`module.exports = ...`，通过 `require` 引用其他后端文件。
 - `require` 模拟文件系统：`require('./validate')`、`require('../lib/todos')` 相对当前文件所在目录解析，`require('lib/todos')` 从根解析；`.js` 可省略，目录默认 `index.js`。
@@ -170,10 +179,9 @@ db.models();                       // -> 模型名数组
 顶栏导航，全部浅色主题（Monaco 使用 `vs` 浅色主题）：
 
 - **页面**：文件路径、路由、标题配置 + Monaco 代码编辑；保存（Ctrl+S）、删除、预览（先保存再打开对应路由）。
-- **组件**：文件路径 + Monaco 代码编辑。
 - **接口**：文件路径、方法、路径、函数配置 + Monaco 代码编辑；底部填写 `ctx` JSON 测试调用。
 - **定时任务**：文件路径、Cron 表达式、函数、启用配置 + Monaco 代码编辑；显示调度状态并可立即运行。
-- **代码**：所有代码文件的合并文件树（按类型用图标区分：页面、组件、接口、定时任务、模块），用于编写共享代码和修改任意代码文件；新建文件时选择类型并输入路径（自动补扩展名）；模块、接口、定时任务文件可在底部指定函数名和 `ctx` JSON 直接运行。
+- **代码**：所有代码文件的合并文件树（按类型用图标区分：页面、接口、定时任务、模块），用于编写共享代码（React 组件、工具函数、后端模块）和修改任意代码文件；新建文件时选择类型（页面、接口、定时任务、模块）并输入路径（页面自动补 `.jsx`，其余补 `.js`，共享组件可自行输入 `.jsx` 路径）；`.js` 类型的模块、接口、定时任务文件可在底部指定函数名和 `ctx` JSON 直接运行。
 - **数据库**：模型列表与新建/删除；「数据」页表格支持搜索、新增/编辑/删除记录，顶部有记录数、字段数、今日新增与最近 7 天新增柱状图；「模型定义」页用 Monaco 编辑字段数组 JSON。
 
 ## 运行时 API（`/__platform`）
@@ -183,7 +191,7 @@ db.models();                       // -> 模型名数组
 | GET | `/__platform/data?type=` | 数据中心记录列表（可按类型过滤） |
 | POST | `/__platform/data` | 保存记录（有 `id` 更新，无 `id` 创建并自动生成 `id`） |
 | DELETE | `/__platform/data/:id` | 删除记录；删除模型时同时删除其数据表 |
-| GET | `/__platform/bootstrap` | 客户端启动数据 `{ app, pages, components }`，前端代码已编译为 CJS |
+| GET | `/__platform/bootstrap` | 客户端启动数据 `{ app, pages, modules }`，前端代码已编译为 CJS |
 | POST | `/__platform/run` | 运行模块函数 `{ file, handler, ctx }` → `{ ok, result 或 error, durationMs }` |
 | GET | `/__platform/crons` | 定时任务状态列表 |
 | POST | `/__platform/crons/:id/run` | 立即运行定时任务 |
@@ -201,5 +209,5 @@ npm start           # 启动运行时
 
 说明：
 
-- 修改 `packages/client` 或 `packages/admin` 源码后需要重新构建并刷新浏览器；修改数据中心里的代码（页面、组件、接口、定时任务、模块）不需要重启，刷新浏览器即可。
+- 修改 `packages/client` 或 `packages/admin` 源码后需要重新构建并刷新浏览器；修改数据中心里的代码（页面、共享模块、接口、定时任务）不需要重启，刷新浏览器即可。
 - 平台按本地开发工具设计：默认只监听 `127.0.0.1`，没有鉴权；模块代码在运行时进程内通过 `new Function` 执行，不是安全沙箱。

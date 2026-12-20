@@ -280,7 +280,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
   };
 
   const job = cronJobs.find((item) => item.id === draft?.id);
-  const editorExt = type === 'page' || type === 'component' ? 'jsx' : 'js';
+  const editorExt = draft?.name.endsWith('.jsx') ? 'jsx' : 'js';
 
   return (
     <div className="flex min-w-0 flex-1">

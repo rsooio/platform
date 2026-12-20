@@ -174,13 +174,14 @@ export async function startRuntime(options: RuntimeOptions = {}) {
         };
       }),
     );
-    const components = await Promise.all(
-      store.list('component').map(async (rec) => {
+    // 共享代码（module）：前端可 require 的共享组件/工具；后端文件池同样使用这些文件
+    const modules = await Promise.all(
+      store.list('module').map(async (rec) => {
         const compiled = await compileClientCode(rec.name, rec.code, rec.updatedAt);
         return { name: rec.name, code: compiled.code, error: compiled.error };
       }),
     );
-    return c.json({ app: { name: 'Platform' }, pages, components });
+    return c.json({ app: { name: 'Platform' }, pages, modules });
   });
 
   // ---------- 模块测试运行 ----------

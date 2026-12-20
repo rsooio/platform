@@ -76,7 +76,7 @@ exports.main = async (ctx) => {
 };
 `;
 
-const COMPONENT_BADGE = `module.exports = function Badge({ children }) {
+const SHARED_BADGE = `module.exports = function Badge({ children }) {
   return <span className="badge">{children}</span>;
 };
 `;
@@ -248,7 +248,7 @@ export function seedStore(store: Store): void {
   put('cron', 'jobs/heartbeat.js', { schedule: '*/30 * * * *', handler: 'main', enabled: true }, JOB_HEARTBEAT);
 
   // 前端组件与页面
-  put('component', 'components/Badge.jsx', {}, COMPONENT_BADGE);
+  put('module', 'components/Badge.jsx', {}, SHARED_BADGE);
   put('page', 'pages/home.jsx', { route: '/', title: '首页' }, PAGE_HOME);
   put('page', 'pages/todos.jsx', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
   put('page', 'pages/about.jsx', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);

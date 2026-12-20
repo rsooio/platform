@@ -175,7 +175,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     let name = newPath.trim().replace(/^\/+/, '');
     if (!name) return;
     if (!/\.(js|jsx)$/.test(name)) {
-      name += newType === 'page' || newType === 'component' ? '.jsx' : '.js';
+      name += newType === 'page' ? '.jsx' : '.js';
     }
     if (files.some((rec) => rec.name === name)) {
       notify(`文件已存在: ${name}`, 'error');
@@ -295,8 +295,8 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
 
   const typeCfg = draft ? CODE_TYPE_CONFIG[draft.type] : null;
   const TypeIcon = typeCfg?.icon;
-  const canRun = typeCfg?.backend === true;
-  const editorExt = draft && (draft.type === 'page' || draft.type === 'component') ? 'jsx' : 'js';
+  const canRun = typeCfg?.backend === true && draft !== null && !draft.name.endsWith('.jsx');
+  const editorExt = draft?.name.endsWith('.jsx') ? 'jsx' : 'js';
 
   return (
     <div className="flex min-w-0 flex-1">

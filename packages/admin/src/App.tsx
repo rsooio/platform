@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  Boxes,
   Clock,
   Code,
   Database,
@@ -17,7 +16,7 @@ import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
 import { cx } from './ui.tsx';
 
-type ViewName = 'pages' | 'components' | 'endpoints' | 'crons' | 'code' | 'database';
+type ViewName = 'pages' | 'endpoints' | 'crons' | 'code' | 'database';
 
 interface NavItem {
   key: ViewName;
@@ -27,7 +26,6 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { key: 'pages', label: '页面', icon: FileText },
-  { key: 'components', label: '组件', icon: Boxes },
   { key: 'endpoints', label: '接口', icon: Route },
   { key: 'crons', label: '定时任务', icon: Clock },
   { key: 'code', label: '代码', icon: Code },
@@ -96,7 +94,7 @@ export function App() {
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-3">
         <div className="mr-4 px-1 text-sm font-semibold tracking-tight text-slate-900">Platform</div>
         <nav className="flex items-center gap-0.5">
-          {NAV.slice(0, 4).map((item) => (
+          {NAV.slice(0, 3).map((item) => (
             <NavButton
               key={item.key}
               item={item}
@@ -105,7 +103,7 @@ export function App() {
             />
           ))}
           <span className="mx-2 h-4 w-px bg-slate-200" />
-          {NAV.slice(4).map((item) => (
+          {NAV.slice(3).map((item) => (
             <NavButton
               key={item.key}
               item={item}
@@ -129,14 +127,6 @@ export function App() {
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">加载中…</div>
         ) : view === 'pages' ? (
           <RecordsView key="pages" type="page" records={records} reload={reload} notify={notify} />
-        ) : view === 'components' ? (
-          <RecordsView
-            key="components"
-            type="component"
-            records={records}
-            reload={reload}
-            notify={notify}
-          />
         ) : view === 'endpoints' ? (
           <RecordsView
             key="endpoints"

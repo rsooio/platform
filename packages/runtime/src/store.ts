@@ -5,15 +5,14 @@ import * as cron from 'node-cron';
 import { PlatformError } from './types.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
-export const RECORD_TYPES: RecordType[] = ['page', 'component', 'module', 'endpoint', 'cron', 'model'];
-export const CODE_TYPES: RecordType[] = ['page', 'component', 'module', 'endpoint', 'cron'];
+export const RECORD_TYPES: RecordType[] = ['page', 'module', 'endpoint', 'cron', 'model'];
+export const CODE_TYPES: RecordType[] = ['page', 'module', 'endpoint', 'cron'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
 
 const TYPE_LABELS: Record<RecordType, string> = {
   page: '页面',
-  component: '组件',
   module: '模块',
   endpoint: '接口',
   cron: '定时任务',
@@ -210,7 +209,7 @@ export class Store {
       return { config: { route, title: typeof config.title === 'string' ? config.title : '' }, code };
     }
 
-    if (type === 'component' || type === 'module') {
+    if (type === 'module') {
       return { config: {}, code };
     }
 

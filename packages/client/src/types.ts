@@ -11,10 +11,8 @@ export interface PageData extends CompiledModule {
   };
 }
 
-export interface ComponentData extends CompiledModule {}
-
 export interface BootstrapData {
   app: { name: string };
   pages: PageData[];
-  components: ComponentData[];
+  modules: CompiledModule[];
 }

@@ -1,7 +1,7 @@
 import { Boxes, Clock, FileCode2, FileText, Route } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-export type CodeType = 'page' | 'component' | 'module' | 'endpoint' | 'cron';
+export type CodeType = 'page' | 'module' | 'endpoint' | 'cron';
 
 export interface FieldDef {
   key: string;
@@ -38,11 +38,6 @@ module.exports = function NewPage() {
 };
 `;
 
-const TEMPLATE_COMPONENT = `module.exports = function NewComponent({ children }) {
-  return <div className="card">{children}</div>;
-};
-`;
-
 const TEMPLATE_BACKEND = `exports.main = async (ctx) => {
   return { ok: true };
 };
@@ -54,8 +49,8 @@ const TEMPLATE_CRON = `exports.main = async (ctx) => {
 };
 `;
 
-export const CODE_TYPE_LIST: CodeType[] = ['page', 'component', 'endpoint', 'cron', 'module'];
-export const RECORD_TYPE_LIST: CodeType[] = ['page', 'component', 'endpoint', 'cron'];
+export const CODE_TYPE_LIST: CodeType[] = ['page', 'endpoint', 'cron', 'module'];
+export const RECORD_TYPE_LIST: CodeType[] = ['page', 'endpoint', 'cron'];
 
 export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
   page: {
@@ -71,17 +66,6 @@ export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
     defaultConfig: (suffix) => ({ route: `/${suffix}`, title: '新页面' }),
     defaultCode: () => TEMPLATE_PAGE,
     describe: (rec) => String(rec.config.route ?? ''),
-  },
-  component: {
-    type: 'component',
-    label: '组件',
-    icon: Boxes,
-    fields: [],
-    backend: false,
-    defaultPath: (suffix) => `components/${suffix}.jsx`,
-    defaultConfig: () => ({}),
-    defaultCode: () => TEMPLATE_COMPONENT,
-    describe: () => '',
   },
   endpoint: {
     type: 'endpoint',

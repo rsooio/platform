@@ -20,7 +20,6 @@ type AnyComponent = React.ComponentType<any>;
 
 export interface ModuleLoader {
   getPage(name: string): AnyComponent;
-  getComponent(name: string): AnyComponent;
 }
 
 interface Entry extends CompiledModule {}
@@ -31,16 +30,16 @@ function errorText(err: unknown): string {
 
 /**
  * 浏览器端 CJS 模块系统。
- * 页面和组件都是前端文件空间里的文件，name 为文件路径；
+ * 页面（page）和共享代码（module）都是前端文件空间里的文件，name 为文件路径；
  * 源码已在服务端由 esbuild 编译为 CJS，这里按虚拟文件系统规则解析 require。
  */
 export function createLoader(
-  data: Pick<BootstrapData, 'pages' | 'components'>,
+  data: Pick<BootstrapData, 'pages' | 'modules'>,
   runtimeModule: RuntimeExports = runtimeExports,
 ): ModuleLoader {
   const entries = new Map<string, Entry>();
   for (const page of data.pages) entries.set(page.name, page);
-  for (const component of data.components) entries.set(component.name, component);
+  for (const mod of data.modules) entries.set(mod.name, mod);
 
   const moduleCache = new Map<string, { exports: any }>();
   const componentCache = new Map<string, AnyComponent>();
@@ -126,6 +125,5 @@ export function createLoader(
 
   return {
     getPage: (name: string) => loadComponent(name),
-    getComponent: (name: string) => loadComponent(name),
   };
 }
