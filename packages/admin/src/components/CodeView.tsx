@@ -393,16 +393,13 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
           <>
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
               <div className="min-w-0 flex-1">
-                <div className="mb-0.5 flex items-center gap-2 text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
-                    <FileCode2 size={11} /> 共享模块
-                  </span>
-                  {dirty ? (
+                {dirty ? (
+                  <div className="mb-0.5 flex items-center gap-2 text-xs text-slate-500">
                     <span className="inline-flex items-center gap-1 text-amber-600">
                       <Circle size={7} className="fill-amber-500 text-amber-500" /> 未保存
                     </span>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
                 <input
                   className="w-full bg-transparent font-mono text-sm font-semibold text-slate-900 outline-none"
                   value={draft.name}

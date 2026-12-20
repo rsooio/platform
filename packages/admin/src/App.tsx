@@ -9,7 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { Clock, Code, Database, LayoutGrid, RefreshCw, Route as RouteIcon } from 'lucide-react';
+import { Clock, Code, Database, Route as RouteIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { dataApi, errorText } from './api.ts';
 import type { PlatformRecord } from './types.ts';
@@ -17,7 +17,7 @@ import { RecordsView } from './components/RecordsView.tsx';
 import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
 import { TypesView } from './components/TypesView.tsx';
-import { FrontendsView } from './components/FrontendsView.tsx';
+import { FrontendSwitcher } from './components/FrontendSwitcher.tsx';
 import { AppSwitcher } from './components/AppSwitcher.tsx';
 import { cx } from './ui.tsx';
 import { setDefinitionNavigator, syncSharedModules } from './monaco.ts';
@@ -29,7 +29,6 @@ interface NavItem {
 }
 
 const APP_NAV: NavItem[] = [
-  { key: 'frontends', label: '前端应用', icon: LayoutGrid },
   { key: 'endpoints', label: '接口', icon: RouteIcon },
   { key: 'crons', label: '定时任务', icon: Clock },
   { key: 'database', label: '数据库', icon: Database },
@@ -44,8 +43,6 @@ const RECORD_BASE: Record<'page' | 'endpoint' | 'cron', string> = {
 const navBase = 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition';
 const navActive = 'bg-blue-50 font-medium text-blue-700';
 const navIdle = 'text-slate-600 hover:bg-slate-100 hover:text-slate-900';
-const topLink =
-  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900';
 
 function RootRedirect({ apps }: { apps: PlatformRecord[] }) {
   if (apps.length === 0) {
@@ -84,7 +81,7 @@ function RecordsRoute({ type, records, reload, notify }: RecordsRouteProps) {
     const frontend = records.find(
       (rec) => rec.type === 'frontend' && rec.appKey === appKey && rec.name === frontendKey,
     );
-    if (!frontend) return <Navigate to={`/apps/${encodeURIComponent(appKey)}/frontends`} replace />;
+    if (!frontend) return <Navigate to={`/apps/${encodeURIComponent(appKey)}/endpoints`} replace />;
     prefix = `/apps/${encodeURIComponent(appKey)}/frontends/${encodeURIComponent(frontend.name)}/pages`;
   } else {
     prefix = `/apps/${encodeURIComponent(appKey)}/${RECORD_BASE[type]}`;
@@ -103,21 +100,6 @@ function RecordsRoute({ type, records, reload, notify }: RecordsRouteProps) {
       onSelect={(next) => navigate(next ? `${prefix}/${encodeURIComponent(next)}` : prefix)}
     />
   );
-}
-
-function FrontendsRoute({
-  records,
-  reload,
-  notify,
-}: {
-  records: PlatformRecord[];
-  reload: () => Promise<void>;
-  notify: (message: string, kind?: 'ok' | 'error') => void;
-}) {
-  const { appKey = '' } = useParams();
-  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
-  if (!app) return <Navigate to="/" replace />;
-  return <FrontendsView appKey={appKey} records={records} reload={reload} notify={notify} />;
 }
 
 function DatabaseRoute({
@@ -144,13 +126,12 @@ interface ToastState {
 interface ShellProps {
   records: PlatformRecord[];
   reload: () => Promise<void>;
-  onRefresh: () => void;
   notify: (message: string, kind?: 'ok' | 'error') => void;
   loaded: boolean;
   toast: ToastState | null;
 }
 
-function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps) {
+function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const apps = useMemo(
@@ -206,7 +187,7 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2">
         <AppSwitcher apps={apps} activeAppKey={activeAppKey} reload={reload} notify={notify} />
         <span className="mx-1 h-5 w-px bg-slate-200" />
-        <nav className="flex items-center gap-0.5">
+        <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {activeApp
             ? APP_NAV.map((item) => {
                 const Icon = item.icon;
@@ -221,15 +202,19 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
                 );
               })
             : null}
-          {activeApp ? <span className="mx-2 h-4 w-px bg-slate-200" /> : null}
+          {activeApp ? (
+            <FrontendSwitcher
+              appKey={activeApp.name}
+              records={records}
+              reload={reload}
+              notify={notify}
+            />
+          ) : null}
+        </nav>
+        <div className="ml-auto flex items-center gap-0.5">
           <NavLink to="/code" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
             <Code size={15} /> 代码
           </NavLink>
-        </nav>
-        <div className="ml-auto flex items-center gap-0.5">
-          <button type="button" onClick={onRefresh} className={topLink}>
-            <RefreshCw size={14} /> 刷新
-          </button>
         </div>
       </header>
 
@@ -239,10 +224,6 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
         ) : (
           <Routes>
             <Route index element={<RootRedirect apps={apps} />} />
-            <Route
-              path="apps/:appKey/frontends"
-              element={<FrontendsRoute records={records} reload={reload} notify={notify} />}
-            />
             <Route
               path="apps/:appKey/frontends/:frontendKey/pages"
               element={<RecordsRoute type="page" records={records} reload={reload} notify={notify} />}
@@ -334,20 +315,9 @@ export function App() {
     );
   }, [records]);
 
-  const onRefresh = () => {
-    void reload().catch((err) => notify(errorText(err), 'error'));
-  };
-
   return (
     <BrowserRouter basename="/admin">
-      <Shell
-        records={records}
-        reload={reload}
-        onRefresh={onRefresh}
-        notify={notify}
-        loaded={loaded}
-        toast={toast}
-      />
+      <Shell records={records} reload={reload} notify={notify} loaded={loaded} toast={toast} />
     </BrowserRouter>
   );
 }

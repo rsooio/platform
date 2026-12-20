@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, ExternalLink, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
+import { Circle, ExternalLink, Pencil, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
 import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
 import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
 import { PreviewOverlay } from './PreviewOverlay.tsx';
+import { FrontendModal } from './FrontendModal.tsx';
 import { Modal, btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
 type RecordsType = Exclude<CodeType, 'module'>;
@@ -157,6 +158,12 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
   );
 
   const selectedRecord = selectedId ? (items.find((rec) => rec.id === selectedId) ?? null) : null;
+  const frontendRecord =
+    type === 'page' && frontendKey
+      ? records.find(
+          (rec) => rec.type === 'frontend' && rec.appKey === appKey && rec.name === frontendKey,
+        ) ?? null
+      : null;
 
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<RecordDraft | null>(null);
@@ -166,6 +173,7 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
   const [cronJobs, setCronJobs] = useState<JobState[]>([]);
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; config: Record<string, any> } | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [frontendEditOpen, setFrontendEditOpen] = useState(false);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
   const filtered = items.filter((rec) => {
@@ -381,15 +389,28 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
         <div className="border-b border-slate-200 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-800">{config.label}</h2>
-            <button
-              type="button"
-              className={cx(btnPrimary, 'px-2.5 py-1 text-xs')}
-              onClick={() =>
-                setMetaModal({ mode: 'create', config: config.defaultConfig(randomSuffix()) })
-              }
-            >
-              <Plus size={13} /> 新建
-            </button>
+            <div className="flex items-center gap-1">
+              {frontendRecord ? (
+                <button
+                  type="button"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                  title={`编辑前端应用 ${frontendRecord.name}`}
+                  aria-label={`编辑前端应用 ${frontendRecord.name}`}
+                  onClick={() => setFrontendEditOpen(true)}
+                >
+                  <Pencil size={14} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={cx(btnPrimary, 'px-2.5 py-1 text-xs')}
+                onClick={() =>
+                  setMetaModal({ mode: 'create', config: config.defaultConfig(randomSuffix()) })
+                }
+              >
+                <Plus size={13} /> 新建
+              </button>
+            </div>
           </div>
           <input
             className={inputCls}
@@ -438,16 +459,13 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
           <>
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
-                    <Icon size={11} /> {config.label}
-                  </span>
-                  {dirty ? (
+                {dirty ? (
+                  <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
                     <span className="inline-flex items-center gap-1 text-amber-600">
                       <Circle size={7} className="fill-amber-500 text-amber-500" /> 未保存
                     </span>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
                 <div className="truncate font-mono text-lg font-semibold text-slate-900">
                   {config.describe(draft)}
                 </div>
@@ -563,6 +581,16 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
       </div>
 
       {previewUrl ? <PreviewOverlay url={previewUrl} onClose={() => setPreviewUrl(null)} /> : null}
+
+      {frontendEditOpen && frontendRecord ? (
+        <FrontendModal
+          appKey={appKey}
+          frontend={frontendRecord}
+          onClose={() => setFrontendEditOpen(false)}
+          reload={reload}
+          notify={notify}
+        />
+      ) : null}
 
       {metaModal ? (
         <MetaModal
