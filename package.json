@@ -1,0 +1,17 @@
+{
+  "name": "platform",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @platform/client && npm run build -w @platform/admin",
+    "start": "node packages/runtime/src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @platform/client && npm run typecheck -w @platform/admin"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
