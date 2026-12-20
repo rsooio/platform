@@ -23,17 +23,19 @@ interface NavItem {
   key: ViewName;
   label: string;
   icon: LucideIcon;
-  group: 'data' | 'dev';
 }
 
 const NAV: NavItem[] = [
-  { key: 'pages', label: '页面', icon: FileText, group: 'data' },
-  { key: 'components', label: '组件', icon: Boxes, group: 'data' },
-  { key: 'endpoints', label: '接口', icon: Route, group: 'data' },
-  { key: 'crons', label: '定时任务', icon: Clock, group: 'data' },
-  { key: 'code', label: '代码', icon: Code, group: 'dev' },
-  { key: 'database', label: '数据库', icon: Database, group: 'dev' },
+  { key: 'pages', label: '页面', icon: FileText },
+  { key: 'components', label: '组件', icon: Boxes },
+  { key: 'endpoints', label: '接口', icon: Route },
+  { key: 'crons', label: '定时任务', icon: Clock },
+  { key: 'code', label: '代码', icon: Code },
+  { key: 'database', label: '数据库', icon: Database },
 ];
+
+const topLink =
+  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900';
 
 function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; onClick: () => void }) {
   const Icon = item.icon;
@@ -42,13 +44,13 @@ function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; 
       type="button"
       onClick={onClick}
       className={cx(
-        'mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition',
+        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition',
         active
-          ? 'bg-slate-800 font-medium text-white'
-          : 'text-slate-300 hover:bg-slate-800/60 hover:text-white',
+          ? 'bg-blue-50 font-medium text-blue-700'
+          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
       )}
     >
-      <Icon size={16} />
+      <Icon size={15} />
       {item.label}
     </button>
   );
@@ -90,17 +92,11 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900">
-      <aside className="flex w-56 shrink-0 flex-col bg-slate-900 text-slate-300">
-        <div className="px-5 pb-4 pt-5">
-          <div className="text-base font-semibold tracking-tight text-white">Platform</div>
-          <div className="mt-0.5 text-xs text-slate-400">数据中心 · 代码 · 数据库</div>
-        </div>
-        <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            数据中心
-          </div>
-          {NAV.filter((item) => item.group === 'data').map((item) => (
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-3">
+        <div className="mr-4 px-1 text-sm font-semibold tracking-tight text-slate-900">Platform</div>
+        <nav className="flex items-center gap-0.5">
+          {NAV.slice(0, 4).map((item) => (
             <NavButton
               key={item.key}
               item={item}
@@ -108,10 +104,8 @@ export function App() {
               onClick={() => setView(item.key)}
             />
           ))}
-          <div className="px-2 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            开发
-          </div>
-          {NAV.filter((item) => item.group === 'dev').map((item) => (
+          <span className="mx-2 h-4 w-px bg-slate-200" />
+          {NAV.slice(4).map((item) => (
             <NavButton
               key={item.key}
               item={item}
@@ -120,30 +114,19 @@ export function App() {
             />
           ))}
         </nav>
-        <div className="space-y-0.5 border-t border-slate-800 p-3 text-xs">
-          <a
-            href="/"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
-          >
+        <div className="ml-auto flex items-center gap-0.5">
+          <a href="/" target="_blank" rel="noreferrer" className={topLink}>
             <ArrowUpRight size={14} /> 打开应用
           </a>
-          <button
-            type="button"
-            onClick={refreshAll}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-slate-300 transition hover:bg-slate-800 hover:text-white"
-          >
-            <RefreshCw size={14} /> 刷新数据
+          <button type="button" onClick={refreshAll} className={topLink}>
+            <RefreshCw size={14} /> 刷新
           </button>
         </div>
-      </aside>
+      </header>
 
-      <main className="flex min-w-0 flex-1 overflow-hidden">
+      <main className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!loaded ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
-            加载数据中心…
-          </div>
+          <div className="flex flex-1 items-center justify-center text-sm text-slate-400">加载中…</div>
         ) : view === 'pages' ? (
           <RecordsView key="pages" type="page" records={records} reload={reload} notify={notify} />
         ) : view === 'components' ? (
@@ -175,8 +158,8 @@ export function App() {
         <div
           key={toast.id}
           className={cx(
-            'fixed bottom-6 right-6 z-[70] max-w-md rounded-lg px-4 py-2.5 text-sm text-white shadow-lg',
-            toast.kind === 'error' ? 'bg-red-600' : 'bg-slate-900',
+            'fixed bottom-6 right-6 z-[70] max-w-md rounded-lg border bg-white px-4 py-2.5 text-sm shadow-lg',
+            toast.kind === 'error' ? 'border-red-200 text-red-600' : 'border-slate-200 text-slate-800',
           )}
         >
           {toast.message}

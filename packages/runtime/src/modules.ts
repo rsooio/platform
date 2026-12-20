@@ -29,8 +29,13 @@ export class ModuleSystem {
   }
 
   createSession(): ModuleSession {
+    // 后端文件池：共享模块 + 接口文件 + 定时任务文件
     const files = new Map<string, string>();
-    for (const rec of this.store.list('module')) files.set(rec.name, rec.code);
+    for (const rec of this.store.list()) {
+      if (rec.type === 'module' || rec.type === 'endpoint' || rec.type === 'cron') {
+        files.set(rec.name, rec.code);
+      }
+    }
     const cache = new Map<string, { exports: any }>();
     const dbApi = this.db.api();
 

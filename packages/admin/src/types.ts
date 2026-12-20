@@ -30,7 +30,7 @@ export interface JobState {
   id: string;
   name: string;
   schedule: string;
-  module: string;
+  file: string;
   handler: string;
   enabled: boolean;
   running: boolean;

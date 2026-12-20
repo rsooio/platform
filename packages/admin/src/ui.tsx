@@ -14,7 +14,7 @@ export const btnDanger =
 export const inputCls =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15';
 export const outputCls =
-  'mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100';
+  'mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs leading-5 text-slate-800';
 
 export function Modal({
   title,

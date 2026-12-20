@@ -2,7 +2,7 @@ import type { Store } from './store.ts';
 import type { Db } from './db.ts';
 import type { RecordType } from './types.ts';
 
-const MODULE_VALIDATE = `exports.requireText = function requireText(value, field) {
+const LIB_VALIDATE = `exports.requireText = function requireText(value, field) {
   const text = String(value == null ? '' : value).trim();
   if (!text) {
     throw Object.assign(new Error((field || '内容') + '不能为空'), { status: 400 });
@@ -11,7 +11,34 @@ const MODULE_VALIDATE = `exports.requireText = function requireText(value, field
 };
 `;
 
-const MODULE_HELLO = `exports.greet = async (ctx) => {
+const LIB_TODOS = `const db = require('db');
+const { requireText } = require('./validate');
+
+const todos = db.model('todos');
+
+exports.list = () => todos.list();
+
+exports.create = (input) => {
+  todos.create({ text: requireText(input && input.text, '待办内容'), done: false });
+  return todos.list();
+};
+
+exports.toggle = (id) => {
+  const row = todos.get(id);
+  if (!row) {
+    throw Object.assign(new Error('待办不存在'), { status: 404 });
+  }
+  todos.update(row.id, { done: !row.done });
+  return todos.list();
+};
+
+exports.remove = (id) => {
+  todos.remove(id);
+  return todos.list();
+};
+`;
+
+const API_HELLO = `exports.greet = async (ctx) => {
   const name = String(ctx.query.name || 'World');
   return {
     message: '你好，' + name + '！',
@@ -20,37 +47,29 @@ const MODULE_HELLO = `exports.greet = async (ctx) => {
 };
 `;
 
-const MODULE_TODOS = `const db = require('db');
-const { requireText } = require('./lib/validate');
+const API_TODOS_LIST = `const todos = require('../../lib/todos');
 
-const todos = db.model('todos');
-
-exports.list = async () => ({ items: todos.list() });
-
-exports.create = async (ctx) => {
-  const text = requireText(ctx.body && ctx.body.text, '待办内容');
-  todos.create({ text, done: false });
-  return { items: todos.list() };
-};
-
-exports.toggle = async (ctx) => {
-  const row = todos.get(ctx.params.id);
-  if (!row) {
-    throw Object.assign(new Error('待办不存在'), { status: 404 });
-  }
-  todos.update(row.id, { done: !row.done });
-  return { items: todos.list() };
-};
-
-exports.remove = async (ctx) => {
-  todos.remove(ctx.params.id);
-  return { items: todos.list() };
-};
+exports.main = async () => ({ items: todos.list() });
 `;
 
-const MODULE_HEARTBEAT = `const db = require('db');
+const API_TODOS_CREATE = `const todos = require('../../lib/todos');
 
-exports.ping = async (ctx) => {
+exports.main = async (ctx) => ({ items: todos.create(ctx.body) });
+`;
+
+const API_TODOS_TOGGLE = `const todos = require('../../lib/todos');
+
+exports.main = async (ctx) => ({ items: todos.toggle(ctx.params.id) });
+`;
+
+const API_TODOS_REMOVE = `const todos = require('../../lib/todos');
+
+exports.main = async (ctx) => ({ items: todos.remove(ctx.params.id) });
+`;
+
+const JOB_HEARTBEAT = `const db = require('db');
+
+exports.main = async (ctx) => {
   const count = db.model('todos').count();
   ctx.log('心跳：当前待办数量', count);
   return { todos: count, at: new Date().toISOString() };
@@ -185,7 +204,7 @@ module.exports = function Todos() {
 `;
 
 const PAGE_ABOUT = `const { useParams, useSearchParams, Link } = require('react-router-dom');
-const Badge = require('component:Badge');
+const Badge = require('../components/Badge');
 
 module.exports = function About() {
   const { name } = useParams();
@@ -203,7 +222,7 @@ module.exports = function About() {
 `;
 
 export function seedStore(store: Store): void {
-  const put = (type: RecordType, name: string, config: Record<string, any>, code = '') => {
+  const put = (type: RecordType, name: string, config: Record<string, any>, code: string) => {
     if (!store.find(type, name)) store.save({ type, name, config, code });
   };
 
@@ -212,31 +231,27 @@ export function seedStore(store: Store): void {
       { name: 'text', type: 'string', label: '内容', required: true },
       { name: 'done', type: 'boolean', label: '已完成', default: false },
     ],
-  });
+  }, '');
 
-  put('module', 'lib/validate.js', {}, MODULE_VALIDATE);
-  put('module', 'hello.js', {}, MODULE_HELLO);
-  put('module', 'todos.js', {}, MODULE_TODOS);
-  put('module', 'jobs/heartbeat.js', {}, MODULE_HEARTBEAT);
+  // 共享模块
+  put('module', 'lib/validate.js', {}, LIB_VALIDATE);
+  put('module', 'lib/todos.js', {}, LIB_TODOS);
 
-  put('component', 'Badge', {}, COMPONENT_BADGE);
+  // 接口文件
+  put('endpoint', 'api/hello.js', { method: 'GET', path: '/api/hello', handler: 'greet' }, API_HELLO);
+  put('endpoint', 'api/todos/list.js', { method: 'GET', path: '/api/todos', handler: 'main' }, API_TODOS_LIST);
+  put('endpoint', 'api/todos/create.js', { method: 'POST', path: '/api/todos', handler: 'main' }, API_TODOS_CREATE);
+  put('endpoint', 'api/todos/toggle.js', { method: 'PATCH', path: '/api/todos/:id', handler: 'main' }, API_TODOS_TOGGLE);
+  put('endpoint', 'api/todos/remove.js', { method: 'DELETE', path: '/api/todos/:id', handler: 'main' }, API_TODOS_REMOVE);
 
-  put('page', 'home', { route: '/', title: '首页' }, PAGE_HOME);
-  put('page', 'todos', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
-  put('page', 'about', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);
+  // 定时任务文件
+  put('cron', 'jobs/heartbeat.js', { schedule: '*/30 * * * *', handler: 'main', enabled: true }, JOB_HEARTBEAT);
 
-  put('endpoint', 'hello', { method: 'GET', path: '/api/hello', module: 'hello.js', handler: 'greet' });
-  put('endpoint', 'todos-list', { method: 'GET', path: '/api/todos', module: 'todos.js', handler: 'list' });
-  put('endpoint', 'todos-create', { method: 'POST', path: '/api/todos', module: 'todos.js', handler: 'create' });
-  put('endpoint', 'todos-toggle', { method: 'PATCH', path: '/api/todos/:id', module: 'todos.js', handler: 'toggle' });
-  put('endpoint', 'todos-remove', { method: 'DELETE', path: '/api/todos/:id', module: 'todos.js', handler: 'remove' });
-
-  put('cron', 'heartbeat', {
-    schedule: '*/30 * * * *',
-    module: 'jobs/heartbeat.js',
-    handler: 'ping',
-    enabled: true,
-  });
+  // 前端组件与页面
+  put('component', 'components/Badge.jsx', {}, COMPONENT_BADGE);
+  put('page', 'pages/home.jsx', { route: '/', title: '首页' }, PAGE_HOME);
+  put('page', 'pages/todos.jsx', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
+  put('page', 'pages/about.jsx', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);
 }
 
 export function seedDb(db: Db): void {

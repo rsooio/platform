@@ -17,7 +17,7 @@ export function CodeEditor({ value, onChange, language = 'javascript', path, cla
         onChange={(next) => onChange(next ?? '')}
         language={language}
         path={path}
-        theme="vs-dark"
+        theme="vs"
         height="100%"
         loading={<div className="p-4 text-xs text-slate-400">编辑器加载中…</div>}
         options={{

@@ -23,10 +23,7 @@ export interface ModuleLoader {
   getComponent(name: string): AnyComponent;
 }
 
-interface Entry extends CompiledModule {
-  id: string;
-  label: string;
-}
+interface Entry extends CompiledModule {}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -34,47 +31,57 @@ function errorText(err: unknown): string {
 
 /**
  * 浏览器端 CJS 模块系统。
- * 页面和组件的源码已在服务端由 esbuild 编译为 CJS，这里按名称注册并按 require 规则动态加载：
- *   require('react') / require('react-dom') / require('react-router-dom') / require('runtime')
- *   require('component:Name') 或 require('./Name') 引用其他组件
+ * 页面和组件都是前端文件空间里的文件，name 为文件路径；
+ * 源码已在服务端由 esbuild 编译为 CJS，这里按虚拟文件系统规则解析 require。
  */
 export function createLoader(
   data: Pick<BootstrapData, 'pages' | 'components'>,
   runtimeModule: RuntimeExports = runtimeExports,
 ): ModuleLoader {
   const entries = new Map<string, Entry>();
-  for (const page of data.pages) {
-    entries.set(`page:${page.name}`, { ...page, id: `page:${page.name}`, label: '页面' });
-  }
-  for (const component of data.components) {
-    entries.set(`component:${component.name}`, {
-      ...component,
-      id: `component:${component.name}`,
-      label: '组件',
-    });
-  }
+  for (const page of data.pages) entries.set(page.name, page);
+  for (const component of data.components) entries.set(component.name, component);
 
   const moduleCache = new Map<string, { exports: any }>();
   const componentCache = new Map<string, AnyComponent>();
 
-  function resolveRelative(spec: string): string {
-    const name = spec
-      .replace(/^\.\//, '')
-      .replace(/^\.\.\//, '')
-      .replace(/\.(jsx?|tsx?)$/, '');
-    return `component:${name}`;
+  function resolveFile(from: string, spec: string): string {
+    const parts: string[] = [];
+    if (spec.startsWith('./') || spec.startsWith('../')) {
+      const dir = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
+      if (dir) parts.push(...dir.split('/'));
+      for (const seg of spec.split('/')) {
+        if (seg === '' || seg === '.') continue;
+        if (seg === '..') {
+          if (parts.length === 0) throw new Error(`require 路径越界: "${spec}"（来自 ${from}）`);
+          parts.pop();
+        } else {
+          parts.push(seg);
+        }
+      }
+    } else {
+      for (const seg of spec.replace(/^\/+/, '').split('/')) {
+        if (seg === '' || seg === '.') continue;
+        parts.push(seg);
+      }
+    }
+    const base = parts.join('/');
+    const hasExt = /\.(jsx?|tsx?)$/.test(base);
+    const candidates = hasExt
+      ? [base]
+      : [`${base}.jsx`, `${base}.js`, base, `${base}/index.jsx`, `${base}/index.js`];
+    for (const candidate of candidates) {
+      if (entries.has(candidate)) return candidate;
+    }
+    throw new Error(`无法解析模块 "${spec}"（来自 ${from}）`);
   }
 
   function loadModule(id: string): any {
     const cached = moduleCache.get(id);
     if (cached) return cached.exports;
     const entry = entries.get(id);
-    if (!entry) {
-      throw new Error(`找不到${id.startsWith('component:') ? '组件' : '页面'}: ${id.replace(/^[^:]+:/, '')}`);
-    }
-    if (entry.error) {
-      throw new Error(`${entry.label}「${entry.name}」编译失败：${entry.error}`);
-    }
+    if (!entry) throw new Error(`找不到文件: ${id}`);
+    if (entry.error) throw new Error(`文件「${entry.name}」编译失败：${entry.error}`);
 
     const mod = { exports: {} as any };
     moduleCache.set(id, mod);
@@ -84,9 +91,7 @@ export function createLoader(
       if (spec === 'react-dom') return ReactDOM;
       if (spec === 'react-router' || spec === 'react-router-dom') return RouterDOM;
       if (spec === 'runtime' || spec === '@platform/runtime') return runtimeModule;
-      if (spec.startsWith('component:')) return loadModule(`component:${spec.slice('component:'.length)}`);
-      if (spec.startsWith('./') || spec.startsWith('../')) return loadModule(resolveRelative(spec));
-      throw new Error(`模块「${entry.name}」无法加载 "${spec}"，可用的模块: react、react-router-dom、runtime、component:名称`);
+      return loadModule(resolveFile(id, spec));
     };
 
     try {
@@ -94,33 +99,33 @@ export function createLoader(
       fn(localRequire, mod, mod.exports);
     } catch (err) {
       moduleCache.delete(id);
-      throw new Error(`${entry.label}「${entry.name}」执行出错：${errorText(err)}`);
+      throw new Error(`文件「${entry.name}」执行出错：${errorText(err)}`);
     }
     return mod.exports;
   }
 
-  function unwrapComponent(raw: any, label: string, name: string): AnyComponent {
+  function unwrapComponent(raw: any, name: string): AnyComponent {
     let candidate = raw;
     if (candidate && typeof candidate === 'object' && 'default' in candidate) {
       candidate = candidate.default;
     }
     if (typeof candidate === 'function') return candidate as AnyComponent;
     if (candidate && typeof candidate === 'object' && candidate.$$typeof) return candidate as AnyComponent;
-    throw new Error(`${label}「${name}」必须导出一个 React 组件（module.exports = 组件 或 export default 组件）`);
+    throw new Error(`文件「${name}」必须导出一个 React 组件（module.exports = 组件 或 export default 组件）`);
   }
 
   function loadComponent(id: string): AnyComponent {
     const cached = componentCache.get(id);
     if (cached) return cached;
     const entry = entries.get(id);
-    if (!entry) throw new Error(`找不到组件: ${id.replace(/^[^:]+:/, '')}`);
-    const component = unwrapComponent(loadModule(id), entry.label, entry.name);
+    if (!entry) throw new Error(`找不到文件: ${id}`);
+    const component = unwrapComponent(loadModule(id), entry.name);
     componentCache.set(id, component);
     return component;
   }
 
   return {
-    getPage: (name: string) => loadComponent(`page:${name}`),
-    getComponent: (name: string) => loadComponent(`component:${name}`),
+    getPage: (name: string) => loadComponent(name),
+    getComponent: (name: string) => loadComponent(name),
   };
 }

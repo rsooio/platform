@@ -187,8 +187,8 @@ export async function startRuntime(options: RuntimeOptions = {}) {
   app.post('/__platform/run', async (c) => {
     const payload = (await readBodyOptional(c)) as any;
     if (!payload || typeof payload !== 'object') throw new PlatformError(400, '请求体格式错误');
-    const moduleFile = typeof payload.module === 'string' ? payload.module.trim() : '';
-    if (!moduleFile) throw new PlatformError(400, '请提供 module');
+    const moduleFile = typeof payload.file === 'string' ? payload.file.trim() : '';
+    if (!moduleFile) throw new PlatformError(400, '请提供 file');
     const handler =
       typeof payload.handler === 'string' && payload.handler.trim() ? payload.handler.trim() : 'main';
     const extra = payload.ctx && typeof payload.ctx === 'object' ? payload.ctx : {};
@@ -292,10 +292,10 @@ export async function startRuntime(options: RuntimeOptions = {}) {
         body,
         headers: Object.fromEntries(c.req.raw.headers.entries()),
         db: db.api(),
-        log: (...args: unknown[]) => console.log(`[${cfg.module}#${handler}]`, ...args),
+        log: (...args: unknown[]) => console.log(`[${ep.name}#${handler}]`, ...args),
       };
       try {
-        const result = await callModule(String(cfg.module), handler, ctx);
+        const result = await callModule(ep.name, handler, ctx);
         if (result === undefined) return c.body(null, 204);
         return c.body(JSON.stringify(toJsonSafe(result)), 200, {
           'Content-Type': 'application/json; charset=utf-8',

@@ -2,103 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, ExternalLink, Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
+import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
+import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
 import { btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
-export type RecordsType = 'page' | 'component' | 'endpoint' | 'cron';
-
-interface FieldDef {
-  key: string;
-  label: string;
-  kind: 'text' | 'select' | 'checkbox' | 'module';
-  options?: string[];
-  placeholder?: string;
-}
-
-interface TypeConfig {
-  label: string;
-  description: string;
-  fields: FieldDef[];
-  hasCode: boolean;
-  codeHint?: string;
-  defaultConfig: () => Record<string, any>;
-  defaultCode: () => string;
-  describe: (rec: PlatformRecord) => string;
-}
-
-const PAGE_TEMPLATE = `const { useState } = require('react');
-
-module.exports = function NewPage() {
-  const [count, setCount] = useState(0);
-  return (
-    <div className="page">
-      <h1>新页面</h1>
-      <button className="btn primary" onClick={() => setCount(count + 1)}>
-        点击计数 {count}
-      </button>
-    </div>
-  );
-};
-`;
-
-const COMPONENT_TEMPLATE = `module.exports = function NewComponent({ children }) {
-  return <div className="card">{children}</div>;
-};
-`;
-
-const TYPE_CONFIG: Record<RecordsType, TypeConfig> = {
-  page: {
-    label: '页面',
-    description: 'React 页面，绑定到前端路由',
-    fields: [
-      { key: 'route', label: '路由', kind: 'text', placeholder: '/about/:name' },
-      { key: 'title', label: '标题', kind: 'text', placeholder: '显示在浏览器标签上' },
-    ],
-    hasCode: true,
-    codeHint: "JSX + CJS；可 require('react')、'react-router-dom'、'runtime'、'component:名称'",
-    defaultConfig: () => ({ route: '/new-page', title: '新页面' }),
-    defaultCode: () => PAGE_TEMPLATE,
-    describe: (rec) => String(rec.config.route ?? ''),
-  },
-  component: {
-    label: '组件',
-    description: '可复用的 React 组件',
-    fields: [],
-    hasCode: true,
-    codeHint: "JSX + CJS；可 require('react')、'runtime'、'component:名称'",
-    defaultConfig: () => ({}),
-    defaultCode: () => COMPONENT_TEMPLATE,
-    describe: () => 'React 组件',
-  },
-  endpoint: {
-    label: '接口',
-    description: '把模块函数绑定到 HTTP 接口',
-    fields: [
-      { key: 'method', label: '方法', kind: 'select', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
-      { key: 'path', label: '路径', kind: 'text', placeholder: '/api/hello' },
-      { key: 'module', label: '模块', kind: 'module', placeholder: '例如 todos.js' },
-      { key: 'handler', label: '函数', kind: 'text', placeholder: 'main' },
-    ],
-    hasCode: false,
-    defaultConfig: () => ({ method: 'GET', path: '/api/new-endpoint', module: '', handler: 'main' }),
-    defaultCode: () => '',
-    describe: (rec) => `${rec.config.method ?? ''} ${rec.config.path ?? ''}`,
-  },
-  cron: {
-    label: '定时任务',
-    description: '把模块函数绑定到时间表',
-    fields: [
-      { key: 'schedule', label: 'Cron 表达式', kind: 'text', placeholder: '*/30 * * * *' },
-      { key: 'module', label: '模块', kind: 'module', placeholder: '例如 jobs/heartbeat.js' },
-      { key: 'handler', label: '函数', kind: 'text', placeholder: 'main' },
-      { key: 'enabled', label: '启用', kind: 'checkbox' },
-    ],
-    hasCode: false,
-    defaultConfig: () => ({ schedule: '*/5 * * * *', module: '', handler: 'main', enabled: true }),
-    defaultCode: () => '',
-    describe: (rec) => `${rec.config.schedule ?? ''}${rec.config.enabled === false ? '（已停用）' : ''}`,
-  },
-};
+type RecordsType = Exclude<CodeType, 'module'>;
 
 function toDraft(rec: PlatformRecord): RecordDraft {
   return { id: rec.id, type: rec.type, name: rec.name, config: structuredClone(rec.config), code: rec.code };
@@ -140,7 +49,7 @@ function FieldControl({ field, value, onChange }: FieldControlProps) {
             checked={!!value}
             onChange={(e) => onChange(e.target.checked)}
           />
-          {value ? '已启用' : '已停用'}
+          {value ? '启用' : '停用'}
         </span>
       </label>
     );
@@ -156,20 +65,12 @@ function FieldControl({ field, value, onChange }: FieldControlProps) {
             </option>
           ))}
         </select>
-      ) : field.kind === 'module' ? (
-        <input
-          className={cx(inputCls, 'font-mono')}
-          list="module-files-list"
-          value={String(value ?? '')}
-          placeholder={field.placeholder}
-          spellCheck={false}
-          onChange={(e) => onChange(e.target.value)}
-        />
       ) : (
         <input
           className={inputCls}
           value={String(value ?? '')}
           placeholder={field.placeholder}
+          spellCheck={false}
           onChange={(e) => onChange(e.target.value)}
         />
       )}
@@ -185,14 +86,11 @@ interface RecordsViewProps {
 }
 
 export function RecordsView({ type, records, reload, notify }: RecordsViewProps) {
-  const config = TYPE_CONFIG[type];
+  const config = CODE_TYPE_CONFIG[type];
+  const Icon = config.icon;
   const items = useMemo(
     () => records.filter((rec) => rec.type === type).sort((a, b) => a.name.localeCompare(b.name)),
     [records, type],
-  );
-  const moduleFiles = useMemo(
-    () => records.filter((rec) => rec.type === 'module').map((rec) => rec.name).sort(),
-    [records],
   );
 
   const [search, setSearch] = useState('');
@@ -234,21 +132,18 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
     setOutput('');
-    if (type === 'endpoint') {
+    if (rec.type === 'endpoint') {
       setRunCtxText(JSON.stringify(defaultEndpointCtx(String(rec.config.path ?? '')), null, 2));
     }
   };
 
   const startNew = () => {
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
-    const suffix = Math.random().toString(36).slice(2, 6);
-    const cfg = config.defaultConfig();
-    if (type === 'page') cfg.route = `/page-${suffix}`;
-    if (type === 'endpoint') cfg.path = `/api/endpoint-${suffix}`;
+    const suffix = randomSuffix();
     const next: RecordDraft = {
       type,
-      name: `${type}-${suffix}`,
-      config: cfg,
+      name: config.defaultPath(suffix),
+      config: config.defaultConfig(suffix),
       code: config.defaultCode(),
     };
     setSelectedId(null);
@@ -256,7 +151,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     setSavedSnapshot('__new__');
     setOutput('');
     if (type === 'endpoint') {
-      setRunCtxText(JSON.stringify(defaultEndpointCtx(String(cfg.path ?? '')), null, 2));
+      setRunCtxText(JSON.stringify(defaultEndpointCtx(String(next.config.path ?? '')), null, 2));
     }
   };
 
@@ -351,19 +246,16 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
       notify('调用参数必须是 JSON 对象', 'error');
       return;
     }
+    let file = draft.name.trim();
     let cfg = draft.config;
     if (dirty || !draft.id) {
       const saved = await save(true);
       if (!saved) return;
+      file = saved.name;
       cfg = saved.config;
     }
-    const moduleFile = String(cfg.module ?? '').trim();
-    if (!moduleFile) {
-      notify('请先填写模块路径', 'error');
-      return;
-    }
     try {
-      const res = await runApi.run(moduleFile, String(cfg.handler || 'main'), ctx as Record<string, unknown>);
+      const res = await runApi.run(file, String(cfg.handler || 'main'), ctx as Record<string, unknown>);
       setOutput(formatRunResult(res));
     } catch (err) {
       notify(errorText(err), 'error');
@@ -388,51 +280,55 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
   };
 
   const job = cronJobs.find((item) => item.id === draft?.id);
+  const editorExt = type === 'page' || type === 'component' ? 'jsx' : 'js';
 
   return (
     <div className="flex min-w-0 flex-1">
-      <datalist id="module-files-list">
-        {moduleFiles.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-
       <div className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
-        <div className="border-b border-slate-200 p-4">
-          <div className="mb-3 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-slate-800">{config.label}</h2>
-              <p className="mt-0.5 text-xs text-slate-500">{config.description}</p>
-            </div>
-            <button type="button" className={btnPrimary} onClick={startNew}>
-              <Plus size={14} /> 新建
+        <div className="border-b border-slate-200 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-800">{config.label}</h2>
+            <button
+              type="button"
+              className={cx(btnPrimary, 'px-2.5 py-1 text-xs')}
+              onClick={startNew}
+            >
+              <Plus size={13} /> 新建
             </button>
           </div>
           <input
             className={inputCls}
-            placeholder="搜索…"
+            placeholder="搜索"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <div className="flex-1 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <p className="p-3 text-sm text-slate-400">暂无记录</p>
+            <p className="p-3 text-sm text-slate-400">暂无</p>
           ) : (
-            filtered.map((rec) => (
-              <button
-                key={rec.id}
-                type="button"
-                onClick={() => selectRecord(rec)}
-                className={cx(
-                  'mb-1 flex w-full flex-col rounded-lg px-3 py-2 text-left transition',
-                  selectedId === rec.id ? 'bg-blue-50 text-blue-700' : 'hover:bg-slate-100',
-                )}
-              >
-                <span className="truncate text-sm font-medium">{rec.name}</span>
-                <span className="truncate text-xs text-slate-500">{config.describe(rec)}</span>
-              </button>
-            ))
+            filtered.map((rec) => {
+              const desc = config.describe(rec);
+              return (
+                <button
+                  key={rec.id}
+                  type="button"
+                  onClick={() => selectRecord(rec)}
+                  className={cx(
+                    'mb-1 flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition',
+                    selectedId === rec.id ? 'bg-blue-50 text-blue-700' : 'hover:bg-slate-100',
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 truncate font-mono text-xs font-medium">
+                    <Icon size={13} className="shrink-0 text-slate-400" />
+                    <span className="truncate">{rec.name}</span>
+                  </span>
+                  {desc ? (
+                    <span className="mt-0.5 block truncate pl-[19px] text-xs text-slate-500">{desc}</span>
+                  ) : null}
+                </button>
+              );
+            })
           )}
         </div>
       </div>
@@ -440,31 +336,26 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50">
         {!draft ? (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
-            选择左侧记录，或点击「新建」
+            未选择{config.label}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-4xl p-6">
-            <div className="mb-5 flex items-start justify-between gap-4">
+          <div className="mx-auto w-full max-w-4xl p-5">
+            <div className="mb-4 flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
-                  <span className="rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
-                    {config.label}
+                  <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
+                    <Icon size={11} /> {config.label}
                   </span>
-                  {draft.id ? (
-                    <span className="truncate font-mono">{draft.id}</span>
-                  ) : (
-                    <span>未保存</span>
-                  )}
                   {dirty ? (
                     <span className="inline-flex items-center gap-1 text-amber-600">
-                      <Circle size={7} className="fill-amber-500 text-amber-500" /> 有未保存修改
+                      <Circle size={7} className="fill-amber-500 text-amber-500" /> 未保存
                     </span>
                   ) : null}
                 </div>
                 <input
-                  className="w-full bg-transparent text-xl font-semibold text-slate-900 outline-none placeholder:text-slate-300"
+                  className="w-full bg-transparent font-mono text-lg font-semibold text-slate-900 outline-none placeholder:text-slate-300"
                   value={draft.name}
-                  placeholder="名称"
+                  placeholder="文件路径"
                   spellCheck={false}
                   onChange={(e) => update({ name: e.target.value })}
                 />
@@ -487,7 +378,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
             </div>
 
             {config.fields.length > 0 ? (
-              <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {config.fields.map((field) => (
                   <FieldControl
                     key={field.key}
@@ -499,31 +390,18 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
               </div>
             ) : null}
 
-            {config.hasCode ? (
-              <div className="mb-5">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-slate-700">代码</span>
-                  <span className="text-xs text-slate-400">{config.codeHint}</span>
-                </div>
-                <CodeEditor
-                  value={draft.code}
-                  onChange={(code) => update({ code })}
-                  language="javascript"
-                  path={`dc/${type}-${draft.id ?? 'new'}.jsx`}
-                  className="h-[42vh] min-h-[260px] overflow-hidden rounded-lg border border-slate-200"
-                />
-              </div>
-            ) : null}
+            <CodeEditor
+              value={draft.code}
+              onChange={(code) => update({ code })}
+              language="javascript"
+              path={`record-${type}-${draft.id ?? 'new'}.${editorExt}`}
+              className="h-[46vh] min-h-[280px] overflow-hidden rounded-lg border border-slate-200"
+            />
 
             {type === 'endpoint' ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <div className="mb-2 flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium text-slate-700">测试调用</div>
-                    <div className="text-xs text-slate-400">
-                      先保存再用最新代码执行；ctx 可填 params / query / body
-                    </div>
-                  </div>
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-sm font-medium text-slate-700">测试</span>
                   <div className="flex shrink-0 gap-2">
                     <button
                       type="button"
@@ -542,7 +420,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                   </div>
                 </div>
                 <textarea
-                  className="h-36 w-full rounded-lg border border-slate-300 bg-slate-900 p-3 font-mono text-xs leading-5 text-slate-100 outline-none focus:border-blue-500"
+                  className="h-32 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-5 text-slate-800 outline-none focus:border-blue-500"
                   value={runCtxText}
                   spellCheck={false}
                   onChange={(e) => setRunCtxText(e.target.value)}
@@ -552,28 +430,18 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
             ) : null}
 
             {type === 'cron' ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
                 <div className="mb-3 flex items-center justify-between">
-                  <div className="text-sm font-medium text-slate-700">任务状态</div>
+                  <span className="text-sm font-medium text-slate-700">状态</span>
                   <button type="button" className={btnPrimary} onClick={() => void runCronNow()}>
                     <Play size={14} /> 立即运行
                   </button>
                 </div>
-                {!draft.id ? (
-                  <p className="text-xs text-slate-400">保存后可查看调度状态并立即运行。</p>
-                ) : job ? (
-                  <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5 text-xs">
+                {job ? (
+                  <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
                     <dt className="text-slate-500">状态</dt>
                     <dd className="text-slate-700">
-                      {job.running
-                        ? '运行中…'
-                        : job.enabled
-                          ? job.lastError
-                            ? '上次运行出错'
-                            : job.lastRun
-                              ? '已调度'
-                              : '等待首次触发'
-                          : '已停用'}
+                      {job.running ? '运行中' : job.enabled ? '已启用' : '已停用'}
                     </dd>
                     <dt className="text-slate-500">最近运行</dt>
                     <dd className="text-slate-700">{formatTime(job.lastRun)}</dd>
@@ -591,7 +459,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                       <>
                         <dt className="text-slate-500">返回值</dt>
                         <dd>
-                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-2 font-mono text-[11px] leading-5 text-slate-700">
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] leading-5 text-slate-700">
                             {JSON.stringify(job.lastResult, null, 2)}
                           </pre>
                         </dd>
@@ -599,7 +467,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                     ) : null}
                   </dl>
                 ) : (
-                  <p className="text-xs text-slate-400">暂无调度状态</p>
+                  <p className="text-xs text-slate-400">未运行</p>
                 )}
                 {output ? <pre className={outputCls}>{output}</pre> : null}
               </div>

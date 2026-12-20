@@ -8,7 +8,7 @@ export interface JobState {
   id: string;
   name: string;
   schedule: string;
-  module: string;
+  file: string;
   handler: string;
   enabled: boolean;
   running: boolean;
@@ -71,7 +71,7 @@ export class Scheduler {
       seen.add(rec.id);
       const cfg = rec.config ?? {};
       const schedule = String(cfg.schedule ?? '');
-      const moduleFile = String(cfg.module ?? '');
+      const file = rec.name;
       const handler = String(cfg.handler || 'main');
       const enabled = cfg.enabled !== false;
 
@@ -81,7 +81,7 @@ export class Scheduler {
           id: rec.id,
           name: rec.name,
           schedule,
-          module: moduleFile,
+          file,
           handler,
           enabled,
           running: false,
@@ -90,12 +90,12 @@ export class Scheduler {
       } else {
         state.name = rec.name;
         state.schedule = schedule;
-        state.module = moduleFile;
+        state.file = file;
         state.handler = handler;
         state.enabled = enabled;
       }
 
-      const key = JSON.stringify([schedule, moduleFile, handler, enabled]);
+      const key = JSON.stringify([schedule, file, handler, enabled]);
       const existing = this.tasks.get(rec.id);
       if (existing && existing.key === key) continue;
       if (existing) {
@@ -154,7 +154,7 @@ export class Scheduler {
     try {
       const ctx = {
         trigger,
-        job: { id: state.id, name: state.name, schedule: state.schedule },
+        job: { id: state.id, name: state.name, schedule: state.schedule, file: state.file },
         method: 'CRON',
         path: '',
         params: {},
@@ -163,7 +163,7 @@ export class Scheduler {
         db: this.db.api(),
         log: (...args: unknown[]) => console.log(`[cron:${state.name}]`, ...args),
       };
-      const value = await this.modules.createSession().invoke(state.module, state.handler, ctx);
+      const value = await this.modules.createSession().invoke(state.file, state.handler, ctx);
       state.lastRun = new Date().toISOString();
       state.lastResult = toJsonSafe(value);
       state.lastError = undefined;

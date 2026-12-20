@@ -419,21 +419,18 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
   return (
     <div className="flex min-w-0 flex-1">
       <div className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
-        <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-800">数据库</h2>
-            <p className="mt-0.5 text-xs text-slate-500">数据模型与记录</p>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 p-3">
+          <h2 className="text-sm font-semibold text-slate-800">数据库</h2>
           <button
             type="button"
-            className={btnPrimary}
+            className={cx(btnPrimary, 'px-2.5 py-1 text-xs')}
             onClick={() => {
               setNewModelName('');
               setNewModelFields(DEFAULT_FIELDS_JSON);
               setCreateOpen(true);
             }}
           >
-            <Plus size={14} /> 新建
+            <Plus size={13} /> 新建
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-2">
@@ -446,40 +443,31 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
                 type="button"
                 onClick={() => selectModel(model)}
                 className={cx(
-                  'mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition',
+                  'mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition',
                   selectedName === model.name ? 'bg-blue-50 text-blue-700' : 'hover:bg-slate-100',
                 )}
               >
-                <Database size={15} className="shrink-0 text-slate-400" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-sm font-medium">{model.name}</span>
-                  <span className="block text-xs text-slate-500">{getFields(model).length} 个字段</span>
-                </span>
+                <Database size={14} className="shrink-0 text-slate-400" />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium">{model.name}</span>
+                <span className="shrink-0 text-xs text-slate-500">{getFields(model).length}</span>
               </button>
             ))
           )}
-        </div>
-        <div className="border-t border-slate-200 p-3 text-[11px] leading-5 text-slate-400">
-          模块中用 require('db').model('名称') 读写数据；这里用于维护模型定义与查看、编辑数据。
         </div>
       </div>
 
       <div className="min-w-0 flex-1 overflow-y-auto bg-slate-50">
         {!selectedModel ? (
           <div className="flex h-full items-center justify-center text-sm text-slate-400">
-            选择左侧模型，或新建数据模型
+            未选择模型
           </div>
         ) : (
           <div className="mx-auto w-full max-w-6xl p-6">
             <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <Database size={13} /> 数据模型
-                </div>
-                <h1 className="mt-1 font-mono text-2xl font-semibold text-slate-900">
-                  {selectedModel.name}
-                </h1>
-              </div>
+              <h1 className="flex items-center gap-2 font-mono text-xl font-semibold text-slate-900">
+                <Database size={18} className="text-slate-400" />
+                {selectedModel.name}
+              </h1>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -523,9 +511,8 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
 
             {tab === 'schema' ? (
               <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <p className="mb-3 text-xs leading-5 text-slate-500">
-                  字段数组 JSON。type 可选：string、text、number、boolean、date、json；可选属性：label、
-                  required、default。
+                <p className="mb-2 font-mono text-xs text-slate-500">
+                  type: string | text | number | boolean | date | json
                 </p>
                 <CodeEditor
                   value={schemaText}
@@ -676,9 +663,6 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
                 spellCheck={false}
                 onChange={(e) => setNewModelName(e.target.value)}
               />
-              <span className="text-xs leading-5 text-slate-400">
-                字母、数字、下划线，不能以数字开头。模块中通过 require('db').model('名称') 访问。
-              </span>
             </label>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium text-slate-700">字段定义（JSON 数组）</span>

@@ -39,8 +39,8 @@ export const dataApi = {
 };
 
 export const runApi = {
-  run: (module: string, handler: string, ctx: Record<string, unknown>) =>
-    request<RunResult>('/run', { method: 'POST', body: { module, handler, ctx } }),
+  run: (file: string, handler: string, ctx: Record<string, unknown>) =>
+    request<RunResult>('/run', { method: 'POST', body: { file, handler, ctx } }),
   crons: async (): Promise<JobState[]> => (await request<{ jobs: JobState[] }>('/crons')).jobs,
   runCron: (id: string) => request<RunResult>(`/crons/${encodeURIComponent(id)}/run`, { method: 'POST', body: {} }),
 };
