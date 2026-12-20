@@ -215,10 +215,24 @@ db.models();                       // -> 模型名数组
   - 支持类型提示、定义跳转与导出推断（包括 `.js` / `.jsx` 共享文件），保存共享代码后类型信息随即更新
 - 编辑器模型路径：页面位于 `file:///platform/__views__/page-<id>.tsx`，接口/定时任务位于 `__views__/endpoint-<id>.ts` 与 `__views__/cron-<id>.ts`；共享代码编辑时的模型放在共享文件同目录的 `__editing__-*` 文件，共享文件本身由类型库提供（已保存版本），避免同 URI 冲突。
 - 语义检查下，种子代码与新建模板（页面、接口、定时任务、共享 `.ts`/`.tsx`/`.js`/`.jsx`）均无错误标记。
+- **转到定义（代码跳转）**：在编辑器中 `Ctrl/Cmd + 单击` 或 `F12`：
+  - 共享模块中的符号（如接口里的 `create`、页面里的 `Badge`）→ 跳转到 `/admin/code/<共享文件路径>?line=..&column=..`，打开对应共享文件并定位到定义；
+  - 平台内置类型（`EndpointContext`、`CronContext`、`db` 的类型等）→ 跳转到 `/admin/types?line=..` 并高亮对应类型声明行；
+  - 当前文件内的定义由 Monaco 直接在编辑器内跳转。
 
 ## 管理后台
 
-顶栏导航，全部浅色主题（Monaco 使用 `vs` 主题）：
+顶栏导航，全部浅色主题（Monaco 使用 `vs` 主题）。后台使用 URL 路由（`BrowserRouter`，basename `/admin`），支持刷新、直达链接与浏览器前进/后退：
+
+| 路径 | 内容 |
+| --- | --- |
+| `/admin`（重定向到 `/admin/pages`） | 页面列表 |
+| `/admin/pages`、`/admin/pages/:id` | 页面视图与选中记录 |
+| `/admin/endpoints`、`/admin/endpoints/:id` | 接口视图与选中记录 |
+| `/admin/crons`、`/admin/crons/:id` | 定时任务视图与选中记录 |
+| `/admin/code`、`/admin/code/<共享文件路径>` | 共享代码编辑器与当前文件（可带 `?line=&column=`） |
+| `/admin/database`、`/admin/database/:model` | 数据库与当前模型（`?tab=schema` 打开模型定义） |
+| `/admin/types` | 平台类型声明（可带 `?line=` 定位） |
 
 - **页面 / 接口 / 定时任务**：左侧列表（页面显示路由与标题，接口显示 `方法 路径`，定时任务显示 Cron 表达式）；点击后右侧直接是 Monaco 代码编辑器（TypeScript / TSX 高亮，带平台类型与模块解析）。顶部操作：
   - 「新建」弹窗填写元数据，创建后带默认代码模板并进入编辑；

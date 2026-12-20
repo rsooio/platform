@@ -78,3 +78,38 @@ export function syncSharedModules(files: Array<{ name: string; code: string }>):
   }
 }
 
+
+export interface DefinitionTarget {
+  path: string;
+  line?: number;
+  column?: number;
+}
+
+let definitionNavigator: ((target: DefinitionTarget) => boolean) | null = null;
+
+/** 由后台路由层注册：把编辑器内的跨文件跳转（转到定义）映射到 admin 路由 */
+export function setDefinitionNavigator(handler: ((target: DefinitionTarget) => boolean) | null): void {
+  definitionNavigator = handler;
+}
+
+monaco.editor.registerEditorOpener({
+  openCodeEditor(_source, resource, selectionOrPosition) {
+    if (resource.scheme !== 'file') return false;
+    const rawPath = resource.path;
+    if (!rawPath.startsWith('/platform/')) return false;
+    const path = rawPath.slice('/platform/'.length);
+    if (!definitionNavigator) return false;
+    let line: number | undefined;
+    let column: number | undefined;
+    if (selectionOrPosition) {
+      if ('startLineNumber' in selectionOrPosition) {
+        line = selectionOrPosition.startLineNumber;
+        column = selectionOrPosition.startColumn;
+      } else if ('lineNumber' in selectionOrPosition) {
+        line = selectionOrPosition.lineNumber;
+        column = selectionOrPosition.column;
+      }
+    }
+    return definitionNavigator({ path, line, column });
+  },
+});

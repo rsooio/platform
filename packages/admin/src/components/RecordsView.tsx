@@ -133,9 +133,11 @@ interface RecordsViewProps {
   records: PlatformRecord[];
   reload: () => Promise<void>;
   notify: (message: string, kind?: 'ok' | 'error') => void;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
 }
 
-export function RecordsView({ type, records, reload, notify }: RecordsViewProps) {
+export function RecordsView({ type, records, reload, notify, selectedId, onSelect }: RecordsViewProps) {
   const config = CODE_TYPE_CONFIG[type];
   const Icon = config.icon;
   const items = useMemo(
@@ -143,8 +145,9 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     [records, type],
   );
 
+  const selectedRecord = selectedId ? (items.find((rec) => rec.id === selectedId) ?? null) : null;
+
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<RecordDraft | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState('');
   const [output, setOutput] = useState('');
@@ -185,16 +188,35 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
 
   const applyRecord = (rec: PlatformRecord) => {
     const next = toDraft(rec);
-    setSelectedId(rec.id);
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
     setOutput('');
   };
 
+  // 选中记录由 URL 中的 id 决定
+  useEffect(() => {
+    if (!selectedRecord) {
+      setDraft(null);
+      setSavedSnapshot('');
+      setOutput('');
+      return;
+    }
+    if (draft?.id === selectedRecord.id) return;
+    applyRecord(selectedRecord);
+    setEndpointCtxFromPath(selectedRecord.config.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedRecord?.id]);
+
   const selectRecord = (rec: PlatformRecord) => {
+    if (rec.id === selectedId) {
+      if (!dirty) return;
+      if (!window.confirm('有未保存的修改，确定放弃吗？')) return;
+      applyRecord(rec);
+      setEndpointCtxFromPath(rec.config.path);
+      return;
+    }
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
-    applyRecord(rec);
-    setEndpointCtxFromPath(rec.config.path);
+    onSelect(rec.id);
   };
 
   const createRecord = async (values: Record<string, any>) => {
@@ -204,8 +226,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
       notify('已创建');
       return;
     }
-    applyRecord(rec);
-    setEndpointCtxFromPath(rec.config.path);
+    onSelect(rec.id);
     notify('已创建');
   };
 
@@ -214,7 +235,6 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     const rec = await dataApi.save({ id: draft.id, type: draft.type, config: values, code: draft.code });
     await reload();
     const next = toDraft(rec);
-    setSelectedId(rec.id);
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
     setEndpointCtxFromPath(rec.config.path);
@@ -229,9 +249,9 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
       const rec = await dataApi.save(payload);
       const next = toDraft(rec);
       await reload();
-      setSelectedId(rec.id);
       setDraft(next);
       setSavedSnapshot(snapshotOf(next));
+      if (!draft.id) onSelect(rec.id);
       if (!silent) notify('已保存');
       return rec;
     } catch (err) {
@@ -262,10 +282,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     try {
       await dataApi.remove(draft.id);
       await reload();
-      setSelectedId(null);
-      setDraft(null);
-      setSavedSnapshot('');
-      setOutput('');
+      onSelect(null);
       notify('已删除');
     } catch (err) {
       notify(errorText(err), 'error');

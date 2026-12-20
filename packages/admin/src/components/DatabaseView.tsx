@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BarChart3, Database, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { dataApi, dbApi, errorText } from '../api.ts';
 import type { PlatformRecord, Row } from '../types.ts';
@@ -255,13 +256,23 @@ interface DatabaseViewProps {
 }
 
 export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
+  const { model: modelParam } = useParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedName = modelParam ?? null;
+  const tab: 'data' | 'schema' = searchParams.get('tab') === 'schema' ? 'schema' : 'data';
+  const setTab = (next: 'data' | 'schema') => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === 'schema') nextParams.set('tab', 'schema');
+    else nextParams.delete('tab');
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const models = useMemo(
     () => records.filter((rec) => rec.type === 'model').sort((a, b) => a.name.localeCompare(b.name)),
     [records],
   );
 
-  const [selectedName, setSelectedName] = useState<string | null>(null);
-  const [tab, setTab] = useState<'data' | 'schema'>('data');
   const [rows, setRows] = useState<Row[]>([]);
   const [loadingRows, setLoadingRows] = useState(false);
   const [search, setSearch] = useState('');
@@ -317,13 +328,29 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
   };
 
   const selectModel = (model: PlatformRecord) => {
-    setSelectedName(model.name);
-    setTab('data');
+    navigate(`/database/${encodeURIComponent(model.name)}`);
+  };
+
+  // 选中的模型由 URL（/database/:model）决定
+  useEffect(() => {
+    if (!selectedName) {
+      setRows([]);
+      setSchemaText('');
+      setSearch('');
+      return;
+    }
+    const model = records.find((rec) => rec.type === 'model' && rec.name === selectedName);
+    if (!model) {
+      setRows([]);
+      setSchemaText('');
+      return;
+    }
     setSearch('');
     setRows([]);
     setSchemaText(JSON.stringify(getFields(model), null, 2));
-    void loadRows(model.name);
-  };
+    void loadRows(selectedName);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedName, selectedModel?.id]);
 
   const createModel = async () => {
     const name = newModelName.trim();
@@ -348,11 +375,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
       setCreateOpen(false);
       setNewModelName('');
       setNewModelFields(DEFAULT_FIELDS_JSON);
-      setSelectedName(rec.name);
-      setTab('schema');
-      setRows([]);
-      setSearch('');
-      setSchemaText(JSON.stringify(getFields(rec), null, 2));
+      navigate(`/database/${encodeURIComponent(rec.name)}?tab=schema`);
       notify(`已创建模型 ${rec.name}`);
     } catch (err) {
       notify(errorText(err), 'error');
@@ -365,9 +388,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
     try {
       await dataApi.remove(selectedModel.id);
       await reload();
-      setSelectedName(null);
-      setRows([]);
-      setSchemaText('');
+      navigate('/database');
       notify('已删除模型');
     } catch (err) {
       notify(errorText(err), 'error');

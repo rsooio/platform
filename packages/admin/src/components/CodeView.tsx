@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Circle, FileCode2, Play, Plus, Save, Trash2 } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { PlatformRecord } from '../types.ts';
 import { CodeEditor } from './CodeEditor.tsx';
@@ -137,14 +138,19 @@ interface CodeViewProps {
 }
 
 export function CodeView({ records, reload, notify }: CodeViewProps) {
+  const params = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const selectedName = params['*'] ?? null;
+
   // 代码编辑器仅用于共享代码（module 文件）
   const files = useMemo(
     () => records.filter((rec) => rec.type === 'module').sort((a, b) => a.name.localeCompare(b.name)),
     [records],
   );
   const tree = useMemo(() => buildTree(files), [files]);
+  const selectedRecord = selectedName ? (files.find((rec) => rec.name === selectedName) ?? null) : null;
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<FileDraft | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState('');
   const [creating, setCreating] = useState(false);
@@ -157,16 +163,29 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
 
   const applySelection = (rec: PlatformRecord) => {
     const next: FileDraft = { id: rec.id, name: rec.name, code: rec.code };
-    setSelectedId(rec.id);
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
     setRunHandler('main');
     setOutput('');
   };
 
+  // 选中的共享文件由 URL（/code/<文件路径>）决定
+  useEffect(() => {
+    if (!selectedRecord) {
+      setDraft(null);
+      setSavedSnapshot('');
+      setOutput('');
+      return;
+    }
+    if (draft?.id === selectedRecord.id && draft.name === selectedRecord.name) return;
+    applySelection(selectedRecord);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedName, selectedRecord?.id]);
+
   const selectFile = (rec: PlatformRecord) => {
+    if (rec.name === selectedName) return;
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
-    applySelection(rec);
+    navigate(`/code/${rec.name}`);
   };
 
   const openCreate = () => {
@@ -199,7 +218,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
         notify(`已创建 ${rec.name}`);
         return;
       }
-      applySelection(rec);
+      navigate(`/code/${rec.name}`);
       notify(`已创建 ${rec.name}`);
     } catch (err) {
       notify(errorText(err), 'error');
@@ -219,9 +238,9 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
       const rec = await dataApi.save(payload);
       await reload();
       const next: FileDraft = { id: rec.id, name: rec.name, code: rec.code };
-      setSelectedId(rec.id);
       setDraft(next);
       setSavedSnapshot(snapshotOf(next));
+      if (rec.name !== selectedName) navigate(`/code/${rec.name}`, { replace: true });
       if (!silent) notify('已保存');
       return rec;
     } catch (err) {
@@ -252,10 +271,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     try {
       await dataApi.remove(draft.id);
       await reload();
-      setSelectedId(null);
-      setDraft(null);
-      setSavedSnapshot('');
-      setOutput('');
+      navigate('/code');
       notify('已删除');
     } catch (err) {
       notify(errorText(err), 'error');
@@ -299,6 +315,16 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     draft && draft.name.includes('/')
       ? draft.name.slice(0, draft.name.lastIndexOf('/') + 1).replace(/[^\w./-]/g, '_')
       : '';
+  const lineParam = Number(searchParams.get('line')) || null;
+  const columnParam = Number(searchParams.get('column')) || null;
+  const reveal =
+    draft && lineParam
+      ? {
+          line: lineParam,
+          column: columnParam ?? 1,
+          token: `${draft.name}:${lineParam}:${columnParam ?? 1}`,
+        }
+      : null;
 
   return (
     <div className="flex min-w-0 flex-1">
@@ -342,7 +368,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
                 key={node.path}
                 node={node}
                 depth={0}
-                selectedId={selectedId}
+                selectedId={selectedRecord?.id ?? null}
                 onSelect={selectFile}
               />
             ))
@@ -391,6 +417,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
                 language={editorLanguage}
                 path={`file:///platform/${editingDir}__editing__-${draft.id ?? 'new'}.${editorExt}`}
                 className="h-full"
+                reveal={reveal}
               />
             </div>
 
