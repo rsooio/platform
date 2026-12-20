@@ -1,4 +1,4 @@
-export type RecordType = 'page' | 'module' | 'endpoint' | 'cron' | 'model';
+export type RecordType = 'app' | 'page' | 'module' | 'endpoint' | 'cron' | 'model';
 
 export interface PlatformRecord {
   id: string;
@@ -6,6 +6,7 @@ export interface PlatformRecord {
   name: string;
   config: Record<string, any>;
   code: string;
+  appKey?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -16,6 +17,7 @@ export interface RecordDraft {
   name?: string;
   config: Record<string, any>;
   code: string;
+  appKey?: string;
 }
 
 export interface RunResult {

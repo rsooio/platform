@@ -6,11 +6,11 @@ import { serve } from '@hono/node-server';
 import { Store } from './store.ts';
 import { Db } from './db.ts';
 import { ModuleSystem } from './modules.ts';
-import { Scheduler } from './cron.ts';
+import { CronRunner } from './cron.ts';
 import { compileClientCode } from './compile.ts';
-import { seedDb, seedStore } from './seed.ts';
+import { ensureApps, seedDb, seedStore } from './seed.ts';
 import { PlatformError, errorMessage, errorStatus, toJsonSafe } from './types.ts';
-import type { RecordType } from './types.ts';
+import type { PlatformRecord, RecordType } from './types.ts';
 
 export interface RuntimeOptions {
   port?: number;
@@ -124,15 +124,30 @@ export async function startRuntime(options: RuntimeOptions = {}) {
 
   const store = new Store(path.join(dataDir, 'store.json'));
   if (store.list().length === 0) seedStore(store);
+  ensureApps(store);
   const db = new Db(path.join(dataDir, 'db.json'), store);
   seedDb(db);
 
   const modules = new ModuleSystem(store, db);
-  const scheduler = new Scheduler(store, modules, db);
-  scheduler.start();
+  const cronRunner = new CronRunner(store, modules, db);
 
   const callModule = (moduleFile: string, handler: string, ctx: Record<string, any>): Promise<any> =>
     modules.createSession().invoke(moduleFile, handler, ctx);
+
+  const getAppRecord = (appKey: string): PlatformRecord => {
+    const rec = store.find('app', appKey);
+    if (!rec) throw new PlatformError(404, `应用不存在: ${appKey}`);
+    return rec;
+  };
+
+  const compileCode = async (prefix: string, rec: PlatformRecord) => {
+    const compiled = await compileClientCode(`${prefix}:${rec.id}`, rec.code, rec.updatedAt);
+    return {
+      code: rec.code,
+      compiled: compiled.code,
+      ...(compiled.error ? { error: compiled.error } : {}),
+    };
+  };
 
   const app = new Hono();
 
@@ -161,30 +176,131 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     return c.json({ ok: true });
   });
 
-  // ---------- 客户端启动数据 ----------
-  app.get('/__platform/bootstrap', async (c) => {
+  // ---------- 完整配置包（供外部运行时按 appKey 获取） ----------
+  app.get('/__platform/config/:appKey', async (c) => {
+    const appRec = getAppRecord(c.req.param('appKey'));
+    const byName = (a: PlatformRecord, b: PlatformRecord) => a.name.localeCompare(b.name);
+
     const pages = await Promise.all(
-      store.list('page').map(async (rec) => {
-        const compiled = await compileClientCode(rec.id, rec.code, rec.updatedAt);
+      store.list('page').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
+        id: rec.id,
+        name: rec.name,
+        config: rec.config,
+        ...(await compileCode('page', rec)),
+      })),
+    );
+    const endpoints = await Promise.all(
+      store.list('endpoint').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
+        id: rec.id,
+        name: rec.name,
+        config: rec.config,
+        ...(await compileCode('endpoint', rec)),
+      })),
+    );
+    const crons = await Promise.all(
+      store.list('cron').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
+        id: rec.id,
+        name: rec.name,
+        config: rec.config,
+        ...(await compileCode('cron', rec)),
+      })),
+    );
+    const modules = await Promise.all(
+      store.list('module').sort(byName).map(async (rec) => ({
+        name: rec.name,
+        ...(await compileCode('module', rec)),
+      })),
+    );
+    const models = store.list('model').sort(byName).map((rec) => ({
+      id: rec.id,
+      name: rec.name,
+      config: rec.config,
+    }));
+    return c.json({
+      app: { key: appRec.name, title: String(appRec.config.title ?? '') },
+      pages,
+      endpoints,
+      crons,
+      modules,
+      models,
+    });
+  });
+
+  // ---------- 预览渲染器数据与预览接口（仅后台预览使用） ----------
+  app.get('/__platform/preview/:appKey/__bootstrap', async (c) => {
+    const appRec = getAppRecord(c.req.param('appKey'));
+    const pages = await Promise.all(
+      store.list('page').filter((rec) => rec.appKey === appRec.name).map(async (rec) => {
+        const compiled = await compileClientCode(`page:${rec.id}`, rec.code, rec.updatedAt);
         return {
           id: rec.id,
           config: rec.config,
           code: compiled.code,
-          error: compiled.error,
+          ...(compiled.error ? { error: compiled.error } : {}),
         };
       }),
     );
-    // 共享代码（module）：前端可 require 的共享组件/工具；后端文件池同样使用这些文件
     const modules = await Promise.all(
       store.list('module').map(async (rec) => {
         const compiled = await compileClientCode(rec.name, rec.code, rec.updatedAt);
-        return { name: rec.name, code: compiled.code, error: compiled.error };
+        return { name: rec.name, code: compiled.code, ...(compiled.error ? { error: compiled.error } : {}) };
       }),
     );
-    return c.json({ app: { name: 'Platform' }, pages, modules });
+    return c.json({
+      app: { name: appRec.name, title: String(appRec.config.title ?? '') },
+      pages,
+      modules,
+    });
   });
 
-  // ---------- 测试运行：共享模块指定函数，或接口/定时任务记录自身的代码 ----------
+  app.all('/__platform/preview/:appKey/*', async (c) => {
+    const appRec = getAppRecord(c.req.param('appKey'));
+    const method = c.req.method.toUpperCase();
+    const url = new URL(c.req.url);
+    const prefix = `/__platform/preview/${appRec.name}/`;
+    const rest = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : '';
+    const pathname = `/${rest}`;
+
+    for (const ep of store.list('endpoint')) {
+      if (ep.appKey !== appRec.name) continue;
+      const cfg = ep.config ?? {};
+      if (String(cfg.method).toUpperCase() !== method) continue;
+      const params = matchPath(String(cfg.path ?? ''), pathname);
+      if (!params) continue;
+
+      const query: Record<string, string> = {};
+      url.searchParams.forEach((value, key) => {
+        query[key] = value;
+      });
+      let body: unknown;
+      if (method !== 'GET' && method !== 'HEAD') body = await readBodyOptional(c);
+
+      const ctx = {
+        method,
+        path: pathname,
+        params,
+        query,
+        body,
+        headers: Object.fromEntries(c.req.raw.headers.entries()),
+        db: db.api(),
+        log: (...args: unknown[]) => console.log(`[preview ${ep.name}]`, ...args),
+      };
+      try {
+        const result = await modules.createSession().invokeCode(ep.code, ctx, ep.name);
+        if (result === undefined) return c.body(null, 204);
+        return c.body(JSON.stringify(toJsonSafe(result)), 200, {
+          'Content-Type': 'application/json; charset=utf-8',
+        });
+      } catch (err) {
+        const status = errorStatus(err);
+        if (status >= 500) console.error(err);
+        return c.json({ error: errorMessage(err) }, status as 400);
+      }
+    }
+    return c.json({ error: `接口不存在: ${method} ${pathname}` }, 404);
+  });
+
+  // ---------- 后台按需测试运行：共享模块指定函数，或接口/定时任务记录自身的代码 ----------
   app.post('/__platform/run', async (c) => {
     const payload = (await readBodyOptional(c)) as any;
     if (!payload || typeof payload !== 'object') throw new PlatformError(400, '请求体格式错误');
@@ -220,15 +336,15 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     }
   });
 
-  // ---------- 定时任务状态与手动触发 ----------
-  app.get('/__platform/crons', (c) => c.json({ jobs: scheduler.list() }));
+  // ---------- 定时任务：只读配置状态与后台手动运行（不自动调度） ----------
+  app.get('/__platform/crons', (c) => c.json({ jobs: cronRunner.list() }));
 
   app.post('/__platform/crons/:id/run', async (c) => {
-    const result = await scheduler.runNow(c.req.param('id'));
+    const result = await cronRunner.runNow(c.req.param('id'));
     return c.json(result);
   });
 
-  // ---------- 数据库 ----------
+  // ---------- 数据库管理（后台） ----------
   app.get('/__platform/db/:model/rows', (c) => {
     const model = c.req.param('model');
     const record = store.find('model', model);
@@ -251,6 +367,38 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     return c.json({ ok: true });
   });
 
+  // ---------- 共享数据库的数据 API（供外部运行时与预览调用，跨应用共享） ----------
+  app.get('/__data/:model', (c) => c.json({ rows: db.rows(c.req.param('model')) }));
+
+  app.get('/__data/:model/:id', (c) => {
+    const collection = db.collection(c.req.param('model'));
+    const row = collection.get(c.req.param('id'));
+    if (!row) throw new PlatformError(404, '记录不存在');
+    return c.json({ row });
+  });
+
+  app.post('/__data/:model', async (c) => {
+    const payload = await readBodyOptional(c);
+    if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
+      throw new PlatformError(400, '请求体必须是 JSON 对象');
+    }
+    return c.json({ row: db.create(c.req.param('model'), (payload as any) ?? {}) });
+  });
+
+  app.patch('/__data/:model/:id', async (c) => {
+    const payload = await readBodyOptional(c);
+    if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
+      throw new PlatformError(400, '请求体必须是 JSON 对象');
+    }
+    return c.json({ row: db.update(c.req.param('model'), c.req.param('id'), (payload as any) ?? {}) });
+  });
+
+  app.delete('/__data/:model/:id', (c) => {
+    const removed = db.remove(c.req.param('model'), c.req.param('id'));
+    if (!removed) throw new PlatformError(404, '记录不存在');
+    return c.json({ ok: true });
+  });
+
   // ---------- 管理后台 ----------
   app.get('/admin', (c) => serveIndex(c, adminDist));
   app.get('/admin/*', async (c) => {
@@ -262,11 +410,13 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     return serveIndex(c, adminDist);
   });
 
-  // ---------- 用户接口 + 客户端 SPA ----------
+  // ---------- 其它：根路径重定向、预览渲染器、静态资源 ----------
   app.all('*', async (c) => {
     const method = c.req.method.toUpperCase();
     const url = new URL(c.req.url);
     const pathname = url.pathname;
+
+    if (pathname === '/') return c.redirect('/admin/apps', 302);
 
     if (pathname === '/__platform' || pathname.startsWith('/__platform/')) {
       return c.json({ error: '接口不存在' }, 404);
@@ -277,48 +427,12 @@ export async function startRuntime(options: RuntimeOptions = {}) {
         const file = await loadStatic(clientDist, pathname.slice(1));
         if (file) return fileResponse(c, file);
       }
-    }
-
-    for (const ep of store.list('endpoint')) {
-      const cfg = ep.config ?? {};
-      if (String(cfg.method).toUpperCase() !== method) continue;
-      const params = matchPath(String(cfg.path ?? ''), pathname);
-      if (!params) continue;
-
-      const query: Record<string, string> = {};
-      url.searchParams.forEach((value, key) => {
-        query[key] = value;
-      });
-      let body: unknown;
-      if (method !== 'GET' && method !== 'HEAD') body = await readBodyOptional(c);
-
-      const ctx = {
-        method,
-        path: pathname,
-        params,
-        query,
-        body,
-        headers: Object.fromEntries(c.req.raw.headers.entries()),
-        db: db.api(),
-        log: (...args: unknown[]) => console.log(`[${ep.name}]`, ...args),
-      };
-      try {
-        const result = await modules.createSession().invokeCode(ep.code, ctx, ep.name);
-        if (result === undefined) return c.body(null, 204);
-        return c.body(JSON.stringify(toJsonSafe(result)), 200, {
-          'Content-Type': 'application/json; charset=utf-8',
-        });
-      } catch (err) {
-        const status = errorStatus(err);
-        if (status >= 500) console.error(err);
-        return c.json({ error: errorMessage(err) }, status as 400);
+      // 预览渲染器（客户端构建产物）
+      if (/^\/__preview\/[^/]+(?:\/.*)?$/.test(pathname)) {
+        return serveIndex(c, clientDist);
       }
     }
-
-    if (method === 'GET' || method === 'HEAD') {
-      return serveIndex(c, clientDist);
-    }
-    return c.json({ error: `未找到接口: ${method} ${pathname}` }, 404);
+    return c.json({ error: `未找到: ${method} ${pathname}` }, 404);
   });
 
   const server = serve({ fetch: app.fetch, port, hostname: host });
@@ -331,9 +445,8 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     store,
     db,
     modules,
-    scheduler,
+    cronRunner,
     close: () => {
-      scheduler.stop();
       server.close();
     },
   };

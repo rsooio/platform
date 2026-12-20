@@ -116,7 +116,7 @@ export default function Home() {
         </div>
       </section>
       <p className="muted">
-        这个页面、它调用的接口以及待办数据都来自数据中心，可在 <a href="/admin">管理后台</a> 中修改。
+        这个页面、它调用的接口以及待办数据都来自数据中心，可在 <a href="/admin" target="_blank" rel="noreferrer">管理后台</a> 中修改。
       </p>
     </div>
   );
@@ -239,9 +239,22 @@ export default function About() {
 `;
 
 export function seedStore(store: Store): void {
-  const put = (type: RecordType, name: string, config: Record<string, any>, code: string) => {
+  const put = (
+    type: RecordType,
+    name: string,
+    config: Record<string, any>,
+    code: string,
+    appKey?: string,
+  ) => {
+    if (type === 'page' || type === 'endpoint' || type === 'cron') {
+      const exists = store.list(type).some((rec) => rec.appKey === appKey && rec.name === name);
+      if (!exists) store.save({ type, name, config, code, appKey });
+      return;
+    }
     if (!store.find(type, name)) store.save({ type, name, config, code });
   };
+
+  put('app', 'demo', { title: '示例应用' }, '');
 
   put('model', 'todos', {
     fields: [
@@ -250,25 +263,47 @@ export function seedStore(store: Store): void {
     ],
   }, '');
 
-  // 共享代码
+  // 共享代码（平台级，跨应用复用）
   put('module', 'lib/validate.ts', {}, LIB_VALIDATE);
   put('module', 'lib/todos.ts', {}, LIB_TODOS);
   put('module', 'components/Badge.tsx', {}, SHARED_BADGE);
 
-  // 接口
-  put('endpoint', 'GET /api/hello', { method: 'GET', path: '/api/hello' }, API_HELLO);
-  put('endpoint', 'GET /api/todos', { method: 'GET', path: '/api/todos' }, API_TODOS_LIST);
-  put('endpoint', 'POST /api/todos', { method: 'POST', path: '/api/todos' }, API_TODOS_CREATE);
-  put('endpoint', 'PATCH /api/todos/:id', { method: 'PATCH', path: '/api/todos/:id' }, API_TODOS_TOGGLE);
-  put('endpoint', 'DELETE /api/todos/:id', { method: 'DELETE', path: '/api/todos/:id' }, API_TODOS_REMOVE);
+  // 接口（归属 demo 应用）
+  put('endpoint', 'GET /api/hello', { method: 'GET', path: '/api/hello' }, API_HELLO, 'demo');
+  put('endpoint', 'GET /api/todos', { method: 'GET', path: '/api/todos' }, API_TODOS_LIST, 'demo');
+  put('endpoint', 'POST /api/todos', { method: 'POST', path: '/api/todos' }, API_TODOS_CREATE, 'demo');
+  put('endpoint', 'PATCH /api/todos/:id', { method: 'PATCH', path: '/api/todos/:id' }, API_TODOS_TOGGLE, 'demo');
+  put('endpoint', 'DELETE /api/todos/:id', { method: 'DELETE', path: '/api/todos/:id' }, API_TODOS_REMOVE, 'demo');
 
-  // 定时任务
-  put('cron', '*/30 * * * *', { schedule: '*/30 * * * *', enabled: true }, JOB_HEARTBEAT);
+  // 定时任务（归属 demo 应用，仅配置；由外部运行时调度）
+  put('cron', '*/30 * * * *', { schedule: '*/30 * * * *', enabled: true }, JOB_HEARTBEAT, 'demo');
 
-  // 页面
-  put('page', '/', { route: '/', title: '首页' }, PAGE_HOME);
-  put('page', '/todos', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
-  put('page', '/about/:name', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);
+  // 页面（归属 demo 应用）
+  put('page', '/', { route: '/', title: '首页' }, PAGE_HOME, 'demo');
+  put('page', '/todos', { route: '/todos', title: '待办事项' }, PAGE_TODOS, 'demo');
+  put('page', '/about/:name', { route: '/about/:name', title: '关于' }, PAGE_ABOUT, 'demo');
+}
+
+/** 旧数据迁移：保证至少有一个应用，并把没有归属的页面/接口/定时任务归到第一个应用 */
+export function ensureApps(store: Store): void {
+  let apps = store.list('app');
+  if (apps.length === 0) {
+    store.save({ type: 'app', name: 'demo', config: { title: '示例应用' }, code: '' });
+    apps = store.list('app');
+  }
+  const fallback = apps[0].name;
+  for (const rec of store.list()) {
+    if ((rec.type === 'page' || rec.type === 'endpoint' || rec.type === 'cron') && !rec.appKey) {
+      store.save({
+        id: rec.id,
+        type: rec.type,
+        name: rec.name,
+        config: rec.config,
+        code: rec.code,
+        appKey: fallback,
+      });
+    }
+  }
 }
 
 export function seedDb(db: Db): void {

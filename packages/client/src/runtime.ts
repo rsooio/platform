@@ -5,8 +5,16 @@ export interface ApiOptions {
   headers?: Record<string, string>;
 }
 
+let apiBase = '';
+
+/** 预览运行时设置预览接口前缀（如 /__platform/preview/<appKey>）；页面代码无需感知 */
+export function setApiBase(base: string): void {
+  apiBase = base.replace(/\/+$/, '');
+}
+
 export async function api<T = any>(path: string, options: ApiOptions = {}): Promise<T> {
-  const url = new URL(path, window.location.origin);
+  const target = /^https?:\/\//i.test(path) ? path : `${apiBase}${path.startsWith('/') ? path : `/${path}`}`;
+  const url = new URL(target, window.location.origin);
   if (options.query) {
     for (const [key, value] of Object.entries(options.query)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));

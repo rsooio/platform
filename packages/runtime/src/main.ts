@@ -5,9 +5,9 @@ import { startRuntime } from './server.ts';
 const runtime = await startRuntime();
 const base = `http://${runtime.host}:${runtime.port}`;
 
-console.log(`Platform 运行时已启动`);
-console.log(`  应用:      ${base}/`);
+console.log(`Platform 配置中心已启动`);
 console.log(`  管理后台:  ${base}/admin`);
+console.log(`  应用列表:  ${base}/admin/apps`);
 
 const clientDist = path.resolve(import.meta.dirname, '../../client/dist');
 const adminDist = path.resolve(import.meta.dirname, '../../admin/dist');

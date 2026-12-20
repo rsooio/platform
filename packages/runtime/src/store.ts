@@ -5,11 +5,13 @@ import * as cron from 'node-cron';
 import { PlatformError } from './types.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
-export const RECORD_TYPES: RecordType[] = ['page', 'module', 'endpoint', 'cron', 'model'];
+export const RECORD_TYPES: RecordType[] = ['app', 'page', 'module', 'endpoint', 'cron', 'model'];
+export const APP_RECORD_TYPES: RecordType[] = ['page', 'endpoint', 'cron'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
 
+const APP_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const MODEL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PATH_SEG_RE = /^[\w.-]+$/;
@@ -86,6 +88,7 @@ export class Store {
     const type = input.type;
     if (!RECORD_TYPES.includes(type)) fail(`未知数据类型: ${String(type)}`);
     const rawName = typeof input.name === 'string' ? input.name.trim() : '';
+    const appKeyInput = typeof input.appKey === 'string' ? input.appKey.trim() : '';
     let config = input.config ?? {};
     if (typeof config !== 'object' || config === null || Array.isArray(config)) fail('config 必须是 JSON 对象');
     config = structuredClone(config);
@@ -99,18 +102,29 @@ export class Store {
     const id = existing?.id ?? `${type}_${randomBytes(4).toString('hex')}`;
     const selfId = existing?.id ?? '';
 
-    const normalized = this.validateByType(type, rawName, config, code, selfId);
-    const now = Date.now();
+    const normalized = this.validateByType(type, rawName, config, code, selfId, appKeyInput, existing);
+
     const record: PlatformRecord = {
       id,
       type,
       name: normalized.name,
       config: normalized.config,
       code: normalized.code,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
+      ...(normalized.appKey !== undefined ? { appKey: normalized.appKey } : {}),
+      createdAt: existing?.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
     };
     this.records.set(id, record);
+
+    // 应用 appKey 修改时，同步其页面/接口/定时任务的归属
+    if (type === 'app' && existing && existing.name !== record.name) {
+      for (const rec of this.records.values()) {
+        if (rec.appKey === existing.name && APP_RECORD_TYPES.includes(rec.type)) {
+          rec.appKey = record.name;
+        }
+      }
+    }
+
     this.persist();
     const copy = structuredClone(record);
     this.emit({ kind: 'save', record: copy });
@@ -120,11 +134,19 @@ export class Store {
   remove(id: string): PlatformRecord {
     const rec = this.records.get(id);
     if (!rec) fail('记录不存在', 404);
+    if (rec.type === 'app') fail('应用不可删除', 400);
     this.records.delete(id);
     this.persist();
     const copy = structuredClone(rec);
     this.emit({ kind: 'remove', record: copy });
     return copy;
+  }
+
+  private findDuplicate(type: RecordType, name: string, selfId: string): PlatformRecord | undefined {
+    for (const rec of this.records.values()) {
+      if (rec.type === type && rec.name === name && rec.id !== selfId) return rec;
+    }
+    return undefined;
   }
 
   private validateByType(
@@ -133,7 +155,17 @@ export class Store {
     config: Record<string, any>,
     code: string,
     selfId: string,
-  ): { name: string; config: Record<string, any>; code: string } {
+    appKeyInput: string,
+    existing: PlatformRecord | undefined,
+  ): { name: string; config: Record<string, any>; code: string; appKey?: string } {
+    if (type === 'app') {
+      const name = rawName;
+      if (!name) fail('appKey 不能为空');
+      if (!APP_KEY_RE.test(name)) fail('appKey 只能包含字母、数字、下划线和短横线，且以字母或数字开头');
+      if (this.findDuplicate('app', name, selfId)) fail(`应用标识已存在: ${name}`, 409);
+      return { name, config: { title: typeof config.title === 'string' ? config.title : '' }, code: '' };
+    }
+
     if (type === 'module') {
       const name = rawName;
       if (!name) fail('文件路径不能为空');
@@ -184,12 +216,22 @@ export class Store {
       return { name, config: { fields }, code: '' };
     }
 
+    // 以下类型归属应用：page / endpoint / cron
+    const appKey = appKeyInput || existing?.appKey || '';
+    if (!appKey) fail('缺少 appKey');
+    if (!this.find('app', appKey)) fail(`应用不存在: ${appKey}`, 404);
+
     if (type === 'page') {
       const route = typeof config.route === 'string' ? config.route.trim() : '';
       if (!route.startsWith('/') || /\s/.test(route)) fail('页面 route 必须以 / 开头且不能包含空格');
       if (this.isReservedRoute(route)) fail(`route 使用了保留路径: ${route}`);
       for (const rec of this.records.values()) {
-        if (rec.type === 'page' && rec.id !== selfId && rec.config.route === route) {
+        if (
+          rec.type === 'page' &&
+          rec.appKey === appKey &&
+          rec.id !== selfId &&
+          rec.config.route === route
+        ) {
           fail(`route 已被页面 ${rec.config.title || rec.config.route} 使用: ${route}`, 409);
         }
       }
@@ -197,6 +239,7 @@ export class Store {
         name: route,
         config: { route, title: typeof config.title === 'string' ? config.title : '' },
         code,
+        appKey,
       };
     }
 
@@ -211,6 +254,7 @@ export class Store {
       for (const rec of this.records.values()) {
         if (
           rec.type === 'endpoint' &&
+          rec.appKey === appKey &&
           rec.id !== selfId &&
           String(rec.config.method).toUpperCase() === method &&
           rec.config.path === endpointPath
@@ -218,13 +262,13 @@ export class Store {
           fail(`接口路径已被使用: ${method} ${endpointPath}`, 409);
         }
       }
-      return { name: `${method} ${endpointPath}`, config: { method, path: endpointPath }, code };
+      return { name: `${method} ${endpointPath}`, config: { method, path: endpointPath }, code, appKey };
     }
 
     // cron
     const schedule = typeof config.schedule === 'string' ? config.schedule.trim() : '';
     if (!schedule || !cron.validate(schedule)) fail('Cron 表达式无效');
-    return { name: schedule, config: { schedule, enabled: config.enabled !== false }, code };
+    return { name: schedule, config: { schedule, enabled: config.enabled !== false }, code, appKey };
   }
 
   private isReservedRoute(route: string): boolean {

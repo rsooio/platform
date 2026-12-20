@@ -5,12 +5,13 @@ import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
 import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
 import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
+import { PreviewOverlay } from './PreviewOverlay.tsx';
 import { Modal, btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
 type RecordsType = Exclude<CodeType, 'module'>;
 
 function toDraft(rec: PlatformRecord): RecordDraft {
-  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code };
+  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code, appKey: rec.appKey };
 }
 
 function snapshotOf(draft: RecordDraft): string {
@@ -130,6 +131,7 @@ function MetaModal({ title, submitLabel, fields, initial, onClose, onSubmit, not
 
 interface RecordsViewProps {
   type: RecordsType;
+  appKey: string;
   records: PlatformRecord[];
   reload: () => Promise<void>;
   notify: (message: string, kind?: 'ok' | 'error') => void;
@@ -137,12 +139,15 @@ interface RecordsViewProps {
   onSelect: (id: string | null) => void;
 }
 
-export function RecordsView({ type, records, reload, notify, selectedId, onSelect }: RecordsViewProps) {
+export function RecordsView({ type, appKey, records, reload, notify, selectedId, onSelect }: RecordsViewProps) {
   const config = CODE_TYPE_CONFIG[type];
   const Icon = config.icon;
   const items = useMemo(
-    () => records.filter((rec) => rec.type === type).sort((a, b) => a.name.localeCompare(b.name)),
-    [records, type],
+    () =>
+      records
+        .filter((rec) => rec.type === type && rec.appKey === appKey)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [records, type, appKey],
   );
 
   const selectedRecord = selectedId ? (items.find((rec) => rec.id === selectedId) ?? null) : null;
@@ -154,6 +159,7 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
   const [runCtxText, setRunCtxText] = useState('{}');
   const [cronJobs, setCronJobs] = useState<JobState[]>([]);
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; config: Record<string, any> } | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
   const filtered = items.filter((rec) => {
@@ -220,7 +226,7 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
   };
 
   const createRecord = async (values: Record<string, any>) => {
-    const rec = await dataApi.save({ type, config: values, code: config.defaultCode() });
+    const rec = await dataApi.save({ type, config: values, code: config.defaultCode(), appKey });
     await reload();
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) {
       notify('已创建');
@@ -232,7 +238,13 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
 
   const updateMeta = async (values: Record<string, any>) => {
     if (!draft) return;
-    const rec = await dataApi.save({ id: draft.id, type: draft.type, config: values, code: draft.code });
+    const rec = await dataApi.save({
+      id: draft.id,
+      type: draft.type,
+      config: values,
+      code: draft.code,
+      appKey: draft.appKey ?? appKey,
+    });
     await reload();
     const next = toDraft(rec);
     setDraft(next);
@@ -244,7 +256,12 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
   const save = async (silent = false): Promise<PlatformRecord | null> => {
     if (!draft) return null;
     try {
-      const payload: RecordDraft = { type: draft.type, config: draft.config, code: draft.code };
+      const payload: RecordDraft = {
+        type: draft.type,
+        config: draft.config,
+        code: draft.code,
+        appKey: draft.appKey ?? appKey,
+      };
       if (draft.id) payload.id = draft.id;
       const rec = await dataApi.save(payload);
       const next = toDraft(rec);
@@ -291,14 +308,9 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
 
   const preview = async () => {
     if (!draft) return;
-    const win = window.open('about:blank', '_blank');
     const saved = await save(true);
-    if (saved) {
-      if (win) win.location.href = saved.config.route;
-      else window.open(saved.config.route, '_blank');
-    } else {
-      win?.close();
-    }
+    if (!saved) return;
+    setPreviewUrl(`/__preview/${encodeURIComponent(appKey)}${saved.config.route}`);
   };
 
   const runEndpoint = async () => {
@@ -533,6 +545,8 @@ export function RecordsView({ type, records, reload, notify, selectedId, onSelec
           </>
         )}
       </div>
+
+      {previewUrl ? <PreviewOverlay url={previewUrl} onClose={() => setPreviewUrl(null)} /> : null}
 
       {metaModal ? (
         <MetaModal

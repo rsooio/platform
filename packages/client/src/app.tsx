@@ -24,7 +24,7 @@ function PageLoadError({ name, message }: { name: string; message: string }) {
       <h1>页面加载失败</h1>
       <p className="muted">页面：{name}</p>
       <pre className="error-box">{message}</pre>
-      <p className="back"><a className="btn" href="/">返回首页</a></p>
+      <p className="back"><Link className="btn" to="/">返回首页</Link></p>
     </div>
   );
 }
@@ -41,7 +41,7 @@ function RouteError() {
     <div className="page">
       <h1>页面渲染出错</h1>
       <pre className="error-box">{message}{stack ? `\n\n${stack}` : ''}</pre>
-      <p className="back"><a className="btn" href="/">返回首页</a></p>
+      <p className="back"><Link className="btn" to="/">返回首页</Link></p>
     </div>
   );
 }
@@ -60,9 +60,9 @@ function NotFound() {
  * 把一份 BootstrapData 组装成 React 应用：
  * 注册页面与共享代码模块 -> 生成路由表 -> 渲染。
  */
-export function startApp(data: BootstrapData): void {
+export function startApp(data: BootstrapData, options: { basename?: string } = {}): void {
   const loader = createLoader(data, runtimeExports);
-  const appName = data.app?.name || 'Platform';
+  const appName = data.app?.title || data.app?.name || 'Platform';
 
   const routes: RouteObject[] = data.pages.map((page) => {
     const routePath = page.config.route || '/';
@@ -82,6 +82,8 @@ export function startApp(data: BootstrapData): void {
   });
   routes.push({ path: '*', element: <NotFound /> });
 
-  const router = createBrowserRouter(routes);
+  const router = options.basename
+    ? createBrowserRouter(routes, { basename: options.basename })
+    : createBrowserRouter(routes);
   createRoot(document.getElementById('app')!).render(<RouterProvider router={router} />);
 }
