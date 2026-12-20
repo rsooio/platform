@@ -437,8 +437,8 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
               <CodeEditor
                 value={draft.code}
                 onChange={(code) => setDraft({ ...draft, code })}
-                language="javascript"
-                path={`record-${type}-${draft.id ?? 'new'}.${type === 'page' ? 'jsx' : 'js'}`}
+                language="typescript"
+                path={`file:///platform/__views__/${type}-${draft.id ?? 'new'}.${type === 'page' ? 'tsx' : 'ts'}`}
                 className="h-full"
               />
             </div>

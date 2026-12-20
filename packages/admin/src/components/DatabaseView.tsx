@@ -519,7 +519,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
                     value={schemaText}
                     onChange={setSchemaText}
                     language="json"
-                    path={`model-${selectedModel.id}.json`}
+                    path={`file:///platform/__models__/${selectedModel.id}.json`}
                     className="h-full"
                   />
                 </div>

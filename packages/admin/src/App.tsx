@@ -14,6 +14,7 @@ import type { PlatformRecord } from './types.ts';
 import { RecordsView } from './components/RecordsView.tsx';
 import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
+import { syncSharedModules } from './monaco.ts';
 import { cx } from './ui.tsx';
 
 type ViewName = 'pages' | 'endpoints' | 'crons' | 'code' | 'database';
@@ -84,6 +85,12 @@ export function App() {
   }, [reload, notify]);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  useEffect(() => {
+    syncSharedModules(
+      records.filter((rec) => rec.type === 'module').map((rec) => ({ name: rec.name, code: rec.code })),
+    );
+  }, [records]);
 
   const refreshAll = () => {
     void reload().catch((err) => notify(errorText(err), 'error'));

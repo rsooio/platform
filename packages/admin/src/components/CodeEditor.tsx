@@ -4,7 +4,7 @@ import '../monaco.ts';
 interface CodeEditorProps {
   value: string;
   onChange: (value: string) => void;
-  language?: 'javascript' | 'json';
+  language?: 'javascript' | 'typescript' | 'json';
   path: string;
   className?: string;
 }

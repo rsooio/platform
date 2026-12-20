@@ -137,13 +137,13 @@ export class Store {
     if (type === 'module') {
       const name = rawName;
       if (!name) fail('文件路径不能为空');
-      if (!/\.(js|jsx)$/.test(name)) fail('文件路径必须以 .js 或 .jsx 结尾');
+      if (!/\.(js|jsx|ts|tsx)$/.test(name)) fail('文件路径必须以 .js、.jsx、.ts 或 .tsx 结尾');
       const segs = name.split('/');
       if (segs.some((seg) => !PATH_SEG_RE.test(seg) || seg === '.' || seg === '..')) {
         fail('文件路径不合法');
       }
-      if (name === 'db.js' || name === 'db/index.js') {
-        fail('文件路径 db.js 为保留名称（对应虚拟模块 db）', 409);
+      if (/^db\.(js|jsx|ts|tsx)$/.test(name) || /^db\/index\.(js|jsx|ts|tsx)$/.test(name)) {
+        fail('文件路径 db.* / db/index.* 为保留名称（对应虚拟模块 db）', 409);
       }
       for (const rec of this.records.values()) {
         if (rec.type === 'module' && rec.id !== selfId && rec.name === name) {

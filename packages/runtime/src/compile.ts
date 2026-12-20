@@ -14,7 +14,7 @@ export async function compileClientCode(name: string, code: string, version: num
   let result: CompileResult;
   try {
     const out = await transform(code, {
-      loader: 'jsx',
+      loader: 'tsx',
       format: 'cjs',
       jsx: 'automatic',
       target: 'es2020',

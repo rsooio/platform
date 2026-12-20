@@ -19,13 +19,21 @@ interface TreeNode {
 }
 
 const DEFAULT_CTX = '{"params":{},"query":{},"body":{}}';
-const SHARED_MODULE_TEMPLATE = `exports.main = async (ctx) => {
-  return { ok: true };
-};
+const SHARED_TS_TEMPLATE = `export async function main(ctx: EndpointContext) {
+  return { ok: true, path: ctx.path };
+}
 `;
-const SHARED_COMPONENT_TEMPLATE = `module.exports = function Component({ children }) {
+const SHARED_JS_TEMPLATE = `export async function main(ctx) {
+  return { ok: true };
+}
+`;
+const SHARED_TSX_TEMPLATE = `export default function Component({ children }: { children?: any }) {
   return <div className="card">{children}</div>;
-};
+}
+`;
+const SHARED_JSX_TEMPLATE = `export default function Component({ children }) {
+  return <div className="card">{children}</div>;
+}
 `;
 
 function snapshotOf(draft: FileDraft): string {
@@ -170,12 +178,18 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const createFile = async () => {
     let name = newPath.trim().replace(/^\/+/, '');
     if (!name) return;
-    if (!/\.(js|jsx)$/.test(name)) name += '.js';
+    if (!/\.(js|jsx|ts|tsx)$/.test(name)) name += '.ts';
     if (files.some((rec) => rec.name === name)) {
       notify(`文件已存在: ${name}`, 'error');
       return;
     }
-    const code = name.endsWith('.jsx') ? SHARED_COMPONENT_TEMPLATE : SHARED_MODULE_TEMPLATE;
+    const code = name.endsWith('.tsx')
+      ? SHARED_TSX_TEMPLATE
+      : name.endsWith('.jsx')
+        ? SHARED_JSX_TEMPLATE
+        : name.endsWith('.ts')
+          ? SHARED_TS_TEMPLATE
+          : SHARED_JS_TEMPLATE;
     try {
       const rec = await dataApi.save({ type: 'module', name, config: {}, code });
       await reload();
@@ -275,9 +289,16 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     }
   };
 
-  // .jsx 为前端共享组件，不显示运行区；.js 共享模块可在后端运行
-  const canRun = draft !== null && !draft.name.endsWith('.jsx');
-  const editorExt = draft?.name.endsWith('.jsx') ? 'jsx' : 'js';
+  // .tsx/.jsx 为前端共享组件，不显示运行区；.ts/.js 共享模块可在后端运行
+  const canRun = draft !== null && /\.(ts|js)$/.test(draft.name);
+  const extMatch = draft?.name.match(/\.(tsx?|jsx?)$/);
+  const editorExt = extMatch ? extMatch[1] : 'ts';
+  const editorLanguage: 'typescript' | 'javascript' = editorExt.startsWith('ts') ? 'typescript' : 'javascript';
+  // 编辑器模型放在共享文件同目录下的临时文件路径，保证相对导入解析；共享文件本身由 extraLib 提供（避免同 URI 冲突）
+  const editingDir =
+    draft && draft.name.includes('/')
+      ? draft.name.slice(0, draft.name.lastIndexOf('/') + 1).replace(/[^\w./-]/g, '_')
+      : '';
 
   return (
     <div className="flex min-w-0 flex-1">
@@ -293,7 +314,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
             <input
               autoFocus
               className={cx(inputCls, 'font-mono text-xs')}
-              placeholder="例如 lib/format.js 或 components/Button.jsx"
+              placeholder="例如 lib/format.ts 或 components/Button.tsx"
               value={newPath}
               spellCheck={false}
               onChange={(e) => setNewPath(e.target.value)}
@@ -367,8 +388,8 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
               <CodeEditor
                 value={draft.code}
                 onChange={(code) => setDraft({ ...draft, code })}
-                language="javascript"
-                path={`file-${draft.id ?? 'new'}.${editorExt}`}
+                language={editorLanguage}
+                path={`file:///platform/${editingDir}__editing__-${draft.id ?? 'new'}.${editorExt}`}
                 className="h-full"
               />
             </div>

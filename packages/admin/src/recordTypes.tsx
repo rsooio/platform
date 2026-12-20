@@ -21,10 +21,10 @@ export interface CodeTypeConfig {
   describe: (rec: { config: Record<string, any> }) => string;
 }
 
-const TEMPLATE_PAGE = `const { useState } = require('react');
+const TEMPLATE_PAGE = `import { useState } from 'react';
 
-module.exports = function NewPage() {
-  const [count, setCount] = useState(0);
+export default function NewPage() {
+  const [count, setCount] = useState<number>(0);
   return (
     <div className="page">
       <h1>新页面</h1>
@@ -33,23 +33,23 @@ module.exports = function NewPage() {
       </button>
     </div>
   );
+}
+`;
+
+const TEMPLATE_ENDPOINT = `export default async (ctx: EndpointContext) => {
+  return { ok: true, path: ctx.path };
 };
 `;
 
-const TEMPLATE_ENDPOINT = `module.exports = async (ctx) => {
-  return { ok: true };
-};
-`;
-
-const TEMPLATE_CRON = `module.exports = async (ctx) => {
+const TEMPLATE_CRON = `export default async (ctx: CronContext) => {
   ctx.log('运行', new Date().toISOString());
   return { ok: true };
 };
 `;
 
-const TEMPLATE_MODULE = `exports.main = async (ctx) => {
+const TEMPLATE_MODULE = `export async function main(ctx: EndpointContext) {
   return { ok: true };
-};
+}
 `;
 
 export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {

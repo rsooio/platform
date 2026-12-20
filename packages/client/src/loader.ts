@@ -91,7 +91,17 @@ export function createLoader(
     const hasExt = /\.(jsx?|tsx?)$/.test(base);
     const candidates = hasExt
       ? [base]
-      : [`${base}.jsx`, `${base}.js`, base, `${base}/index.jsx`, `${base}/index.js`];
+      : [
+          `${base}.tsx`,
+          `${base}.ts`,
+          `${base}.jsx`,
+          `${base}.js`,
+          base,
+          `${base}/index.tsx`,
+          `${base}/index.ts`,
+          `${base}/index.jsx`,
+          `${base}/index.js`,
+        ];
     for (const candidate of candidates) {
       if (shared.has(candidate)) return candidate;
     }

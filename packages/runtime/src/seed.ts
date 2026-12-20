@@ -2,43 +2,45 @@ import type { Store } from './store.ts';
 import type { Db } from './db.ts';
 import type { RecordType } from './types.ts';
 
-const LIB_VALIDATE = `exports.requireText = function requireText(value, field) {
+const LIB_VALIDATE = `export function requireText(value: unknown, field?: string): string {
   const text = String(value == null ? '' : value).trim();
   if (!text) {
     throw Object.assign(new Error((field || '内容') + '不能为空'), { status: 400 });
   }
   return text;
-};
+}
 `;
 
-const LIB_TODOS = `const db = require('db');
-const { requireText } = require('./validate');
+const LIB_TODOS = `import db from 'db';
+import { requireText } from './validate';
 
 const todos = db.model('todos');
 
-exports.list = () => todos.list();
+export function list() {
+  return todos.list();
+}
 
-exports.create = (input) => {
+export function create(input: any) {
   todos.create({ text: requireText(input && input.text, '待办内容'), done: false });
   return todos.list();
-};
+}
 
-exports.toggle = (id) => {
+export function toggle(id: string) {
   const row = todos.get(id);
   if (!row) {
     throw Object.assign(new Error('待办不存在'), { status: 404 });
   }
   todos.update(row.id, { done: !row.done });
   return todos.list();
-};
+}
 
-exports.remove = (id) => {
+export function remove(id: string) {
   todos.remove(id);
   return todos.list();
-};
+}
 `;
 
-const API_HELLO = `module.exports = async (ctx) => {
+const API_HELLO = `export default async (ctx: EndpointContext) => {
   const name = String(ctx.query.name || 'World');
   return {
     message: '你好，' + name + '！',
@@ -47,52 +49,57 @@ const API_HELLO = `module.exports = async (ctx) => {
 };
 `;
 
-const API_TODOS_LIST = `const todos = require('lib/todos');
+const API_TODOS_LIST = `import { list } from 'lib/todos';
 
-module.exports = async () => ({ items: todos.list() });
+export default async () => ({ items: list() });
 `;
 
-const API_TODOS_CREATE = `const todos = require('lib/todos');
+const API_TODOS_CREATE = `import { create } from 'lib/todos';
 
-module.exports = async (ctx) => ({ items: todos.create(ctx.body) });
+export default async (ctx: EndpointContext) => ({ items: create(ctx.body) });
 `;
 
-const API_TODOS_TOGGLE = `const todos = require('lib/todos');
+const API_TODOS_TOGGLE = `import { toggle } from 'lib/todos';
 
-module.exports = async (ctx) => ({ items: todos.toggle(ctx.params.id) });
+export default async (ctx: EndpointContext) => ({ items: toggle(ctx.params.id) });
 `;
 
-const API_TODOS_REMOVE = `const todos = require('lib/todos');
+const API_TODOS_REMOVE = `import { remove } from 'lib/todos';
 
-module.exports = async (ctx) => ({ items: todos.remove(ctx.params.id) });
+export default async (ctx: EndpointContext) => ({ items: remove(ctx.params.id) });
 `;
 
-const JOB_HEARTBEAT = `const db = require('db');
+const JOB_HEARTBEAT = `import db from 'db';
 
-module.exports = async (ctx) => {
+export default async (ctx: CronContext) => {
   const count = db.model('todos').count();
   ctx.log('心跳：当前待办数量', count);
   return { todos: count, at: new Date().toISOString() };
 };
 `;
 
-const SHARED_BADGE = `module.exports = function Badge({ children }) {
+const SHARED_BADGE = `export default function Badge({ children }: { children?: any }) {
   return <span className="badge">{children}</span>;
-};
+}
 `;
 
-const PAGE_HOME = `const { useState, useEffect } = require('react');
-const { Link } = require('react-router-dom');
-const { api } = require('runtime');
+const PAGE_HOME = `import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from 'runtime';
 
-module.exports = function Home() {
-  const [count, setCount] = useState(0);
-  const [greeting, setGreeting] = useState('正在加载接口数据…');
+interface HelloResponse {
+  message: string;
+  time: string;
+}
+
+export default function Home() {
+  const [count, setCount] = useState<number>(0);
+  const [greeting, setGreeting] = useState<string>('正在加载接口数据…');
 
   useEffect(() => {
-    api('/api/hello', { query: { name: 'Platform' } })
+    api<HelloResponse>('/api/hello', { query: { name: 'Platform' } })
       .then((res) => setGreeting(res.message))
-      .catch((err) => setGreeting('接口调用失败：' + err.message));
+      .catch((err: any) => setGreeting('接口调用失败：' + err.message));
   }, []);
 
   return (
@@ -113,23 +120,33 @@ module.exports = function Home() {
       </p>
     </div>
   );
-};
+}
 `;
 
-const PAGE_TODOS = `const { useState, useEffect } = require('react');
-const { Link } = require('react-router-dom');
-const { api } = require('runtime');
+const PAGE_TODOS = `import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from 'runtime';
 
-module.exports = function Todos() {
-  const [items, setItems] = useState([]);
-  const [text, setText] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+interface TodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+interface TodoResponse {
+  items: TodoItem[];
+}
+
+export default function Todos() {
+  const [items, setItems] = useState<TodoItem[]>([]);
+  const [text, setText] = useState<string>('');
+  const [error, setError] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    api('/api/todos')
+    api<TodoResponse>('/api/todos')
       .then((res) => setItems(res.items))
-      .catch((err) => setError(err.message))
+      .catch((err: any) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
 
@@ -137,29 +154,29 @@ module.exports = function Todos() {
     const value = text.trim();
     if (!value) return;
     try {
-      const res = await api('/api/todos', { method: 'POST', body: { text: value } });
+      const res = await api<TodoResponse>('/api/todos', { method: 'POST', body: { text: value } });
       setItems(res.items);
       setText('');
       setError('');
-    } catch (err) {
+    } catch (err: any) {
       setError(err.message);
     }
   }
 
-  async function toggle(item) {
+  async function toggle(item: TodoItem) {
     try {
-      const res = await api('/api/todos/' + item.id, { method: 'PATCH' });
+      const res = await api<TodoResponse>('/api/todos/' + item.id, { method: 'PATCH' });
       setItems(res.items);
-    } catch (err) {
+    } catch (err: any) {
       setError(err.message);
     }
   }
 
-  async function remove(id) {
+  async function remove(id: string) {
     try {
-      const res = await api('/api/todos/' + id, { method: 'DELETE' });
+      const res = await api<TodoResponse>('/api/todos/' + id, { method: 'DELETE' });
       setItems(res.items);
-    } catch (err) {
+    } catch (err: any) {
       setError(err.message);
     }
   }
@@ -172,8 +189,8 @@ module.exports = function Todos() {
           className="input"
           placeholder="输入待办，回车添加"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
+          onChange={(e: any) => setText(e.target.value)}
+          onKeyDown={(e: any) => {
             if (e.key === 'Enter') add();
           }}
         />
@@ -200,13 +217,13 @@ module.exports = function Todos() {
       <p className="back"><Link className="btn" to="/">返回首页</Link></p>
     </div>
   );
-};
+}
 `;
 
-const PAGE_ABOUT = `const { useParams, useSearchParams, Link } = require('react-router-dom');
-const Badge = require('components/Badge');
+const PAGE_ABOUT = `import { useParams, useSearchParams, Link } from 'react-router-dom';
+import Badge from 'components/Badge';
 
-module.exports = function About() {
+export default function About() {
   const { name } = useParams();
   const [search] = useSearchParams();
   return (
@@ -214,11 +231,11 @@ module.exports = function About() {
       <h1>关于</h1>
       <p>路由参数 name：<Badge>{name}</Badge></p>
       <p>Query 参数 from：{search.get('from') || '（无）'}</p>
-      <p>本页面复用了组件 <code>Badge</code>，它的代码同样来自数据中心的组件数据。</p>
+      <p>本页面复用了共享组件 <code>Badge</code>，它的代码来自共享代码。</p>
       <Link className="btn" to="/">返回首页</Link>
     </div>
   );
-};
+}
 `;
 
 export function seedStore(store: Store): void {
@@ -234,9 +251,9 @@ export function seedStore(store: Store): void {
   }, '');
 
   // 共享代码
-  put('module', 'lib/validate.js', {}, LIB_VALIDATE);
-  put('module', 'lib/todos.js', {}, LIB_TODOS);
-  put('module', 'components/Badge.jsx', {}, SHARED_BADGE);
+  put('module', 'lib/validate.ts', {}, LIB_VALIDATE);
+  put('module', 'lib/todos.ts', {}, LIB_TODOS);
+  put('module', 'components/Badge.tsx', {}, SHARED_BADGE);
 
   // 接口
   put('endpoint', 'GET /api/hello', { method: 'GET', path: '/api/hello' }, API_HELLO);

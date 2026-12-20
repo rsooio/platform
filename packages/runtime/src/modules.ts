@@ -1,3 +1,4 @@
+import { transformSync } from 'esbuild';
 import { PlatformError, errorMessage } from './types.ts';
 import type { Store } from './store.ts';
 import type { Db } from './db.ts';
@@ -15,13 +16,55 @@ export interface ModuleSession {
   invokeCode(code: string, ctx: Record<string, any>, label?: string): Promise<any>;
 }
 
+function fileLoader(file: string): 'js' | 'jsx' | 'ts' | 'tsx' {
+  if (file.endsWith('.tsx')) return 'tsx';
+  if (file.endsWith('.ts')) return 'ts';
+  if (file.endsWith('.jsx')) return 'jsx';
+  return 'js';
+}
+
+function compileErrorText(err: any): string {
+  if (Array.isArray(err?.errors) && err.errors.length) {
+    return err.errors
+      .map((e: any) => {
+        const loc = e?.location ? `（第 ${e.location.line} 行，第 ${e.location.column + 1} 列）` : '';
+        return `${e?.text ?? '编译错误'}${loc}`;
+      })
+      .join('；');
+  }
+  return err?.message || String(err);
+}
+
 export class ModuleSystem {
   private store: Store;
   private db: Db;
+  private compileCache = new Map<string, string>();
 
   constructor(store: Store, db: Db) {
     this.store = store;
     this.db = db;
+  }
+
+  /** 所有共享代码/记录代码都先经 esbuild 转为 CJS（支持 ESM import/export 写法；.ts/.tsx 额外剥离类型） */
+  private compile(code: string, loader: 'js' | 'jsx' | 'ts' | 'tsx', sourceName: string, label: string): string {
+    const cacheKey = `${loader}\u0000${code}`;
+    const cached = this.compileCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    try {
+      const out = transformSync(code, {
+        loader,
+        format: 'cjs',
+        target: 'es2020',
+        sourcefile: sourceName,
+        logLevel: 'silent',
+        ...(loader === 'ts' ? {} : { jsx: 'automatic' as const }),
+      });
+      if (this.compileCache.size > 500) this.compileCache.clear();
+      this.compileCache.set(cacheKey, out.code);
+      return out.code;
+    } catch (err) {
+      throw new PlatformError(500, `${label} 编译失败: ${compileErrorText(err)}`);
+    }
   }
 
   createSession(): ModuleSession {
@@ -57,9 +100,20 @@ export class ModuleSystem {
         parts.push(...spec.replace(/^\/+/, '').split('/').filter((seg) => seg !== '' && seg !== '.'));
       }
       const base = parts.join('/');
-      const candidates = base.endsWith('.js')
+      const hasExt = /\.(jsx?|tsx?)$/.test(base);
+      const candidates = hasExt
         ? [base]
-        : [`${base}.js`, base, `${base}/index.js`];
+        : [
+            `${base}.ts`,
+            `${base}.tsx`,
+            `${base}.js`,
+            `${base}.jsx`,
+            base,
+            `${base}/index.ts`,
+            `${base}/index.tsx`,
+            `${base}/index.js`,
+            `${base}/index.jsx`,
+          ];
       for (const candidate of candidates) {
         if (files.has(candidate)) return candidate;
       }
@@ -97,10 +151,14 @@ export class ModuleSystem {
         return load(resolveFile(file, spec));
       };
       try {
-        execute(mod, code, file, `platform/${file}`, localRequire);
+        const compiled = this.compile(code, fileLoader(file), file, `模块 ${file}`);
+        execute(mod, compiled, file, `platform/${file}`, localRequire);
       } catch (err) {
         cache.delete(file);
-        if (err instanceof PlatformError) throw new PlatformError(err.status, `模块 ${file}: ${err.message}`);
+        if (err instanceof PlatformError) {
+          if (err.message.startsWith(`模块 ${file} 编译失败`)) throw err;
+          throw new PlatformError(err.status, `模块 ${file}: ${err.message}`);
+        }
         throw err;
       }
       return mod.exports;
@@ -130,7 +188,8 @@ export class ModuleSystem {
         return load(resolveFile('', spec));
       };
       const mod = { exports: {} as any };
-      execute(mod, code, '', label, localRequire);
+      const compiled = this.compile(code, 'ts', 'inline.ts', label);
+      execute(mod, compiled, '', label, localRequire);
       const exports = mod.exports;
       let fn: unknown;
       if (typeof exports === 'function') fn = exports;
