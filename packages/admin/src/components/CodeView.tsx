@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Circle, Play, Plus, Save, Trash2 } from 'lucide-react';
+import { ChevronDown, Circle, FileCode2, Play, Plus, Save, Trash2 } from 'lucide-react';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { PlatformRecord } from '../types.ts';
-import { CODE_TYPE_CONFIG, CODE_TYPE_LIST, isCodeType, randomSuffix } from '../recordTypes.tsx';
-import type { CodeType } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
 import { btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
 interface FileDraft {
   id?: string;
-  type: CodeType;
   name: string;
-  config: Record<string, any>;
   code: string;
 }
 
@@ -23,6 +19,14 @@ interface TreeNode {
 }
 
 const DEFAULT_CTX = '{"params":{},"query":{},"body":{}}';
+const SHARED_MODULE_TEMPLATE = `exports.main = async (ctx) => {
+  return { ok: true };
+};
+`;
+const SHARED_COMPONENT_TEMPLATE = `module.exports = function Component({ children }) {
+  return <div className="card">{children}</div>;
+};
+`;
 
 function snapshotOf(draft: FileDraft): string {
   return JSON.stringify({ name: draft.name, code: draft.code });
@@ -81,14 +85,11 @@ function TreeItem({
 
   if (node.file) {
     const rec = node.file;
-    const cfg = CODE_TYPE_CONFIG[rec.type as CodeType];
-    const FileIcon = cfg.icon;
     const selected = selectedId === rec.id;
     return (
       <div>
         <button
           type="button"
-          title={cfg.label}
           onClick={() => onSelect(rec)}
           className={cx(
             'flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left font-mono text-xs transition',
@@ -96,7 +97,10 @@ function TreeItem({
           )}
           style={{ paddingLeft }}
         >
-          <FileIcon size={14} className={cx('shrink-0', selected ? 'text-blue-500' : 'text-slate-400')} />
+          <FileCode2
+            size={14}
+            className={cx('shrink-0', selected ? 'text-blue-500' : 'text-slate-400')}
+          />
           <span className="truncate">{node.name}</span>
         </button>
         {children}
@@ -125,8 +129,9 @@ interface CodeViewProps {
 }
 
 export function CodeView({ records, reload, notify }: CodeViewProps) {
+  // 代码编辑器仅用于共享代码（module 文件）
   const files = useMemo(
-    () => records.filter((rec) => isCodeType(rec.type)).sort((a, b) => a.name.localeCompare(b.name)),
+    () => records.filter((rec) => rec.type === 'module').sort((a, b) => a.name.localeCompare(b.name)),
     [records],
   );
   const tree = useMemo(() => buildTree(files), [files]);
@@ -135,7 +140,6 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const [draft, setDraft] = useState<FileDraft | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState('');
   const [creating, setCreating] = useState(false);
-  const [newType, setNewType] = useState<CodeType>('module');
   const [newPath, setNewPath] = useState('');
   const [runHandler, setRunHandler] = useState('main');
   const [runCtxText, setRunCtxText] = useState(DEFAULT_CTX);
@@ -144,18 +148,11 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
 
   const applySelection = (rec: PlatformRecord) => {
-    if (!isCodeType(rec.type)) return;
-    const next: FileDraft = {
-      id: rec.id,
-      type: rec.type,
-      name: rec.name,
-      config: structuredClone(rec.config),
-      code: rec.code,
-    };
+    const next: FileDraft = { id: rec.id, name: rec.name, code: rec.code };
     setSelectedId(rec.id);
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
-    setRunHandler(String(rec.config.handler || 'main'));
+    setRunHandler('main');
     setOutput('');
   };
 
@@ -171,25 +168,16 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   };
 
   const createFile = async () => {
-    const cfg = CODE_TYPE_CONFIG[newType];
     let name = newPath.trim().replace(/^\/+/, '');
     if (!name) return;
-    if (!/\.(js|jsx)$/.test(name)) {
-      name += newType === 'page' ? '.jsx' : '.js';
-    }
+    if (!/\.(js|jsx)$/.test(name)) name += '.js';
     if (files.some((rec) => rec.name === name)) {
       notify(`文件已存在: ${name}`, 'error');
       return;
     }
-    const base = name.slice(name.lastIndexOf('/') + 1).replace(/\.(js|jsx)$/, '');
-    const suffix = base.replace(/[^A-Za-z0-9_-]/g, '-').toLowerCase() || randomSuffix();
+    const code = name.endsWith('.jsx') ? SHARED_COMPONENT_TEMPLATE : SHARED_MODULE_TEMPLATE;
     try {
-      const rec = await dataApi.save({
-        type: newType,
-        name,
-        config: cfg.defaultConfig(suffix),
-        code: cfg.defaultCode(),
-      });
+      const rec = await dataApi.save({ type: 'module', name, config: {}, code });
       await reload();
       setCreating(false);
       setNewPath('');
@@ -207,22 +195,16 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const save = async (silent = false): Promise<PlatformRecord | null> => {
     if (!draft) return null;
     try {
-      const payload: { id?: string; type: CodeType; name: string; config: Record<string, any>; code: string } = {
-        type: draft.type,
+      const payload: { id?: string; type: 'module'; name: string; config: Record<string, never>; code: string } = {
+        type: 'module',
         name: draft.name.trim(),
-        config: draft.config,
+        config: {},
         code: draft.code,
       };
       if (draft.id) payload.id = draft.id;
       const rec = await dataApi.save(payload);
       await reload();
-      const next: FileDraft = {
-        id: rec.id,
-        type: draft.type,
-        name: rec.name,
-        config: draft.config,
-        code: rec.code,
-      };
+      const next: FileDraft = { id: rec.id, name: rec.name, code: rec.code };
       setSelectedId(rec.id);
       setDraft(next);
       setSavedSnapshot(snapshotOf(next));
@@ -293,37 +275,25 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     }
   };
 
-  const typeCfg = draft ? CODE_TYPE_CONFIG[draft.type] : null;
-  const TypeIcon = typeCfg?.icon;
-  const canRun = typeCfg?.backend === true && draft !== null && !draft.name.endsWith('.jsx');
+  // .jsx 为前端共享组件，不显示运行区；.js 共享模块可在后端运行
+  const canRun = draft !== null && !draft.name.endsWith('.jsx');
   const editorExt = draft?.name.endsWith('.jsx') ? 'jsx' : 'js';
 
   return (
     <div className="flex min-w-0 flex-1">
       <div className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 p-3">
-          <h2 className="text-sm font-semibold text-slate-800">代码</h2>
+          <h2 className="text-sm font-semibold text-slate-800">共享代码</h2>
           <button type="button" className={cx(btnPrimary, 'px-2.5 py-1 text-xs')} onClick={openCreate}>
             <Plus size={13} /> 新建
           </button>
         </div>
         {creating ? (
           <div className="flex flex-col gap-2 border-b border-slate-200 bg-slate-50 p-3">
-            <select
-              className={cx(inputCls, 'text-xs')}
-              value={newType}
-              onChange={(e) => setNewType(e.target.value as CodeType)}
-            >
-              {CODE_TYPE_LIST.map((t) => (
-                <option key={t} value={t}>
-                  {CODE_TYPE_CONFIG[t].label}
-                </option>
-              ))}
-            </select>
             <input
               autoFocus
               className={cx(inputCls, 'font-mono text-xs')}
-              placeholder="路径，例如 lib/format.js"
+              placeholder="例如 lib/format.js 或 components/Button.jsx"
               value={newPath}
               spellCheck={false}
               onChange={(e) => setNewPath(e.target.value)}
@@ -344,7 +314,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
         ) : null}
         <div className="flex-1 overflow-y-auto p-2">
           {tree.length === 0 ? (
-            <p className="p-3 text-sm text-slate-400">暂无文件</p>
+            <p className="p-3 text-sm text-slate-400">暂无共享代码</p>
           ) : (
             tree.map((node) => (
               <TreeItem
@@ -360,7 +330,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col bg-slate-50">
-        {!draft || !typeCfg || !TypeIcon ? (
+        {!draft ? (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">未选择文件</div>
         ) : (
           <>
@@ -368,7 +338,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
               <div className="min-w-0 flex-1">
                 <div className="mb-0.5 flex items-center gap-2 text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
-                    <TypeIcon size={11} /> {typeCfg.label}
+                    <FileCode2 size={11} /> 共享模块
                   </span>
                   {dirty ? (
                     <span className="inline-flex items-center gap-1 text-amber-600">

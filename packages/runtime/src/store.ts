@@ -6,18 +6,9 @@ import { PlatformError } from './types.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
 export const RECORD_TYPES: RecordType[] = ['page', 'module', 'endpoint', 'cron', 'model'];
-export const CODE_TYPES: RecordType[] = ['page', 'module', 'endpoint', 'cron'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
-
-const TYPE_LABELS: Record<RecordType, string> = {
-  page: '页面',
-  module: '模块',
-  endpoint: '接口',
-  cron: '定时任务',
-  model: '数据模型',
-};
 
 const MODEL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -94,9 +85,7 @@ export class Store {
     if (!input || typeof input !== 'object') fail('记录格式错误');
     const type = input.type;
     if (!RECORD_TYPES.includes(type)) fail(`未知数据类型: ${String(type)}`);
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name) fail('name 不能为空');
-    if (name.length > 160) fail('name 过长');
+    const rawName = typeof input.name === 'string' ? input.name.trim() : '';
     let config = input.config ?? {};
     if (typeof config !== 'object' || config === null || Array.isArray(config)) fail('config 必须是 JSON 对象');
     config = structuredClone(config);
@@ -110,23 +99,12 @@ export class Store {
     const id = existing?.id ?? `${type}_${randomBytes(4).toString('hex')}`;
     const selfId = existing?.id ?? '';
 
-    if (CODE_TYPES.includes(type)) {
-      for (const rec of this.records.values()) {
-        if (rec.id !== selfId && CODE_TYPES.includes(rec.type) && rec.name === name) {
-          fail(`文件已存在: ${name}`, 409);
-        }
-      }
-    } else {
-      const dup = this.findDuplicate(type, name, selfId);
-      if (dup) fail(`已存在同名${TYPE_LABELS[type]}: ${name}`, 409);
-    }
-
-    const normalized = this.validateByType(type, name, config, code, selfId);
+    const normalized = this.validateByType(type, rawName, config, code, selfId);
     const now = Date.now();
     const record: PlatformRecord = {
       id,
       type,
-      name,
+      name: normalized.name,
       config: normalized.config,
       code: normalized.code,
       createdAt: existing?.createdAt ?? now,
@@ -149,22 +127,41 @@ export class Store {
     return copy;
   }
 
-  private findDuplicate(type: RecordType, name: string, selfId: string): PlatformRecord | undefined {
-    for (const rec of this.records.values()) {
-      if (rec.type === type && rec.name === name && rec.id !== selfId) return rec;
-    }
-    return undefined;
-  }
-
   private validateByType(
     type: RecordType,
-    name: string,
+    rawName: string,
     config: Record<string, any>,
     code: string,
     selfId: string,
-  ): { config: Record<string, any>; code: string } {
+  ): { name: string; config: Record<string, any>; code: string } {
+    if (type === 'module') {
+      const name = rawName;
+      if (!name) fail('文件路径不能为空');
+      if (!/\.(js|jsx)$/.test(name)) fail('文件路径必须以 .js 或 .jsx 结尾');
+      const segs = name.split('/');
+      if (segs.some((seg) => !PATH_SEG_RE.test(seg) || seg === '.' || seg === '..')) {
+        fail('文件路径不合法');
+      }
+      if (name === 'db.js' || name === 'db/index.js') {
+        fail('文件路径 db.js 为保留名称（对应虚拟模块 db）', 409);
+      }
+      for (const rec of this.records.values()) {
+        if (rec.type === 'module' && rec.id !== selfId && rec.name === name) {
+          fail(`文件已存在: ${name}`, 409);
+        }
+      }
+      return { name, config: {}, code };
+    }
+
     if (type === 'model') {
+      const name = rawName;
+      if (!name) fail('模型名称不能为空');
       if (!MODEL_NAME_RE.test(name)) fail('模型名称只能包含字母、数字、下划线，且不能以数字开头');
+      for (const rec of this.records.values()) {
+        if (rec.type === 'model' && rec.id !== selfId && rec.name === name) {
+          fail(`已存在同名数据模型: ${name}`, 409);
+        }
+      }
       const rawFields = config.fields ?? [];
       if (!Array.isArray(rawFields)) fail('fields 必须是数组');
       const seen = new Set<string>();
@@ -184,17 +181,7 @@ export class Store {
         if (raw.default !== undefined) field.default = raw.default;
         fields.push(field);
       }
-      return { config: { fields }, code: '' };
-    }
-
-    // 以下类型都是共享文件空间中的代码文件，name 为文件路径
-    if (!/\.(js|jsx)$/.test(name)) fail('文件路径必须以 .js 或 .jsx 结尾');
-    const segs = name.split('/');
-    if (segs.some((seg) => !PATH_SEG_RE.test(seg) || seg === '.' || seg === '..')) {
-      fail('文件路径不合法');
-    }
-    if (name === 'db.js' || name === 'db/index.js') {
-      fail('文件路径 db.js 为保留名称（对应虚拟模块 db）', 409);
+      return { name, config: { fields }, code: '' };
     }
 
     if (type === 'page') {
@@ -203,14 +190,14 @@ export class Store {
       if (this.isReservedRoute(route)) fail(`route 使用了保留路径: ${route}`);
       for (const rec of this.records.values()) {
         if (rec.type === 'page' && rec.id !== selfId && rec.config.route === route) {
-          fail(`route 已被页面 ${rec.name} 使用: ${route}`, 409);
+          fail(`route 已被页面 ${rec.config.title || rec.config.route} 使用: ${route}`, 409);
         }
       }
-      return { config: { route, title: typeof config.title === 'string' ? config.title : '' }, code };
-    }
-
-    if (type === 'module') {
-      return { config: {}, code };
+      return {
+        name: route,
+        config: { route, title: typeof config.title === 'string' ? config.title : '' },
+        code,
+      };
     }
 
     if (type === 'endpoint') {
@@ -221,7 +208,6 @@ export class Store {
       if (this.isReservedRoute(endpointPath) || endpointPath === '/assets' || endpointPath.startsWith('/assets/')) {
         fail(`接口 path 使用了保留路径: ${endpointPath}`);
       }
-      const handler = typeof config.handler === 'string' && config.handler.trim() ? config.handler.trim() : 'main';
       for (const rec of this.records.values()) {
         if (
           rec.type === 'endpoint' &&
@@ -229,17 +215,16 @@ export class Store {
           String(rec.config.method).toUpperCase() === method &&
           rec.config.path === endpointPath
         ) {
-          fail(`接口路径已被 ${rec.name} 使用: ${method} ${endpointPath}`, 409);
+          fail(`接口路径已被使用: ${method} ${endpointPath}`, 409);
         }
       }
-      return { config: { method, path: endpointPath, handler }, code };
+      return { name: `${method} ${endpointPath}`, config: { method, path: endpointPath }, code };
     }
 
     // cron
     const schedule = typeof config.schedule === 'string' ? config.schedule.trim() : '';
     if (!schedule || !cron.validate(schedule)) fail('Cron 表达式无效');
-    const handler = typeof config.handler === 'string' && config.handler.trim() ? config.handler.trim() : 'main';
-    return { config: { schedule, handler, enabled: config.enabled !== false }, code };
+    return { name: schedule, config: { schedule, enabled: config.enabled !== false }, code };
   }
 
   private isReservedRoute(route: string): boolean {

@@ -13,7 +13,7 @@ export interface PlatformRecord {
 export interface RecordInput {
   id?: string;
   type: RecordType;
-  name: string;
+  name?: string;
   config?: Record<string, any>;
   code?: string;
 }

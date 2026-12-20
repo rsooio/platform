@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, ExternalLink, Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { Circle, ExternalLink, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
 import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
 import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
-import { btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
+import { Modal, btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
 type RecordsType = Exclude<CodeType, 'module'>;
 
 function toDraft(rec: PlatformRecord): RecordDraft {
-  return { id: rec.id, type: rec.type, name: rec.name, config: structuredClone(rec.config), code: rec.code };
+  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code };
 }
 
 function snapshotOf(draft: RecordDraft): string {
-  return JSON.stringify({ name: draft.name, config: draft.config, code: draft.code });
+  return JSON.stringify({ config: draft.config, code: draft.code });
 }
 
 function defaultEndpointCtx(path: string): Record<string, unknown> {
@@ -78,6 +78,56 @@ function FieldControl({ field, value, onChange }: FieldControlProps) {
   );
 }
 
+interface MetaModalProps {
+  title: string;
+  submitLabel: string;
+  fields: FieldDef[];
+  initial: Record<string, any>;
+  onClose: () => void;
+  onSubmit: (values: Record<string, any>) => Promise<void>;
+  notify: (message: string, kind?: 'ok' | 'error') => void;
+}
+
+function MetaModal({ title, submitLabel, fields, initial, onClose, onSubmit, notify }: MetaModalProps) {
+  const [values, setValues] = useState<Record<string, any>>(initial);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      await onSubmit(values);
+      onClose();
+    } catch (err) {
+      notify(errorText(err), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        {fields.map((field) => (
+          <FieldControl
+            key={field.key}
+            field={field}
+            value={values[field.key]}
+            onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))}
+          />
+        ))}
+      </div>
+      <div className="mt-5 flex justify-end gap-2">
+        <button type="button" className={btn} onClick={onClose}>
+          取消
+        </button>
+        <button type="button" className={btnPrimary} disabled={saving} onClick={() => void submit()}>
+          {submitLabel}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 interface RecordsViewProps {
   type: RecordsType;
   records: PlatformRecord[];
@@ -100,12 +150,14 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
   const [output, setOutput] = useState('');
   const [runCtxText, setRunCtxText] = useState('{}');
   const [cronJobs, setCronJobs] = useState<JobState[]>([]);
+  const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; config: Record<string, any> } | null>(null);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
   const filtered = items.filter((rec) => {
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
-    return rec.name.toLowerCase().includes(q) || config.describe(rec).toLowerCase().includes(q);
+    const title = type === 'page' ? String(rec.config.title ?? '') : '';
+    return rec.name.toLowerCase().includes(q) || title.toLowerCase().includes(q);
   });
 
   const refreshCronJobs = async () => {
@@ -125,55 +177,54 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
     return () => window.clearInterval(timer);
   }, [type]);
 
-  const selectRecord = (rec: PlatformRecord) => {
-    if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
+  const setEndpointCtxFromPath = (path: unknown) => {
+    if (type === 'endpoint') {
+      setRunCtxText(JSON.stringify(defaultEndpointCtx(String(path ?? '')), null, 2));
+    }
+  };
+
+  const applyRecord = (rec: PlatformRecord) => {
     const next = toDraft(rec);
     setSelectedId(rec.id);
     setDraft(next);
     setSavedSnapshot(snapshotOf(next));
     setOutput('');
-    if (rec.type === 'endpoint') {
-      setRunCtxText(JSON.stringify(defaultEndpointCtx(String(rec.config.path ?? '')), null, 2));
-    }
   };
 
-  const startNew = () => {
+  const selectRecord = (rec: PlatformRecord) => {
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
-    const suffix = randomSuffix();
-    const next: RecordDraft = {
-      type,
-      name: config.defaultPath(suffix),
-      config: config.defaultConfig(suffix),
-      code: config.defaultCode(),
-    };
-    setSelectedId(null);
-    setDraft(next);
-    setSavedSnapshot('__new__');
-    setOutput('');
-    if (type === 'endpoint') {
-      setRunCtxText(JSON.stringify(defaultEndpointCtx(String(next.config.path ?? '')), null, 2));
+    applyRecord(rec);
+    setEndpointCtxFromPath(rec.config.path);
+  };
+
+  const createRecord = async (values: Record<string, any>) => {
+    const rec = await dataApi.save({ type, config: values, code: config.defaultCode() });
+    await reload();
+    if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) {
+      notify('已创建');
+      return;
     }
+    applyRecord(rec);
+    setEndpointCtxFromPath(rec.config.path);
+    notify('已创建');
   };
 
-  const update = (patch: Partial<RecordDraft>) => {
-    setDraft((current) => (current ? { ...current, ...patch } : current));
-  };
-
-  const updateConfig = (key: string, value: unknown) => {
-    setDraft((current) =>
-      current ? { ...current, config: { ...current.config, [key]: value } } : current,
-    );
+  const updateMeta = async (values: Record<string, any>) => {
+    if (!draft) return;
+    const rec = await dataApi.save({ id: draft.id, type: draft.type, config: values, code: draft.code });
+    await reload();
+    const next = toDraft(rec);
+    setSelectedId(rec.id);
+    setDraft(next);
+    setSavedSnapshot(snapshotOf(next));
+    setEndpointCtxFromPath(rec.config.path);
+    notify('已保存');
   };
 
   const save = async (silent = false): Promise<PlatformRecord | null> => {
     if (!draft) return null;
     try {
-      const payload: RecordDraft = {
-        type: draft.type,
-        name: draft.name.trim(),
-        config: draft.config,
-        code: draft.code,
-      };
+      const payload: RecordDraft = { type: draft.type, config: draft.config, code: draft.code };
       if (draft.id) payload.id = draft.id;
       const rec = await dataApi.save(payload);
       const next = toDraft(rec);
@@ -207,7 +258,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
 
   const removeRecord = async () => {
     if (!draft?.id) return;
-    if (!window.confirm(`确定删除「${draft.name}」吗？`)) return;
+    if (!window.confirm(`确定删除「${config.describe(draft)}」吗？`)) return;
     try {
       await dataApi.remove(draft.id);
       await reload();
@@ -246,16 +297,14 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
       notify('调用参数必须是 JSON 对象', 'error');
       return;
     }
-    let file = draft.name.trim();
-    let cfg = draft.config;
-    if (dirty || !draft.id) {
+    let recordId = draft.id;
+    if (!recordId || dirty) {
       const saved = await save(true);
       if (!saved) return;
-      file = saved.name;
-      cfg = saved.config;
+      recordId = saved.id;
     }
     try {
-      const res = await runApi.run(file, String(cfg.handler || 'main'), ctx as Record<string, unknown>);
+      const res = await runApi.runRecord(recordId!, ctx as Record<string, unknown>);
       setOutput(formatRunResult(res));
     } catch (err) {
       notify(errorText(err), 'error');
@@ -280,7 +329,6 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
   };
 
   const job = cronJobs.find((item) => item.id === draft?.id);
-  const editorExt = draft?.name.endsWith('.jsx') ? 'jsx' : 'js';
 
   return (
     <div className="flex min-w-0 flex-1">
@@ -291,7 +339,9 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
             <button
               type="button"
               className={cx(btnPrimary, 'px-2.5 py-1 text-xs')}
-              onClick={startNew}
+              onClick={() =>
+                setMetaModal({ mode: 'create', config: config.defaultConfig(randomSuffix()) })
+              }
             >
               <Plus size={13} /> 新建
             </button>
@@ -309,6 +359,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
           ) : (
             filtered.map((rec) => {
               const desc = config.describe(rec);
+              const sub = type === 'page' ? String(rec.config.title ?? '') : '';
               return (
                 <button
                   key={rec.id}
@@ -321,10 +372,10 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                 >
                   <span className="flex items-center gap-1.5 truncate font-mono text-xs font-medium">
                     <Icon size={13} className="shrink-0 text-slate-400" />
-                    <span className="truncate">{rec.name}</span>
+                    <span className="truncate">{desc}</span>
                   </span>
-                  {desc ? (
-                    <span className="mt-0.5 block truncate pl-[19px] text-xs text-slate-500">{desc}</span>
+                  {sub ? (
+                    <span className="mt-0.5 block truncate pl-[19px] text-xs text-slate-500">{sub}</span>
                   ) : null}
                 </button>
               );
@@ -340,7 +391,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
           </div>
         ) : (
           <div className="mx-auto w-full max-w-4xl p-5">
-            <div className="mb-4 flex items-start justify-between gap-4">
+            <div className="mb-4 flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
@@ -352,15 +403,20 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                     </span>
                   ) : null}
                 </div>
-                <input
-                  className="w-full bg-transparent font-mono text-lg font-semibold text-slate-900 outline-none placeholder:text-slate-300"
-                  value={draft.name}
-                  placeholder="文件路径"
-                  spellCheck={false}
-                  onChange={(e) => update({ name: e.target.value })}
-                />
+                <div className="truncate font-mono text-lg font-semibold text-slate-900">
+                  {config.describe(draft)}
+                </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  className={btn}
+                  onClick={() =>
+                    setMetaModal({ mode: 'edit', config: structuredClone(draft.config) })
+                  }
+                >
+                  <Settings2 size={14} /> 元数据
+                </button>
                 {type === 'page' ? (
                   <button type="button" className={btn} onClick={() => void preview()}>
                     <ExternalLink size={14} /> 预览
@@ -377,25 +433,12 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
               </div>
             </div>
 
-            {config.fields.length > 0 ? (
-              <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {config.fields.map((field) => (
-                  <FieldControl
-                    key={field.key}
-                    field={field}
-                    value={draft.config[field.key]}
-                    onChange={(value) => updateConfig(field.key, value)}
-                  />
-                ))}
-              </div>
-            ) : null}
-
             <CodeEditor
               value={draft.code}
-              onChange={(code) => update({ code })}
+              onChange={(code) => setDraft({ ...draft, code })}
               language="javascript"
-              path={`record-${type}-${draft.id ?? 'new'}.${editorExt}`}
-              className="h-[46vh] min-h-[280px] overflow-hidden rounded-lg border border-slate-200"
+              path={`record-${type}-${draft.id ?? 'new'}.${type === 'page' ? 'jsx' : 'js'}`}
+              className="h-[52vh] min-h-[300px] overflow-hidden rounded-lg border border-slate-200"
             />
 
             {type === 'endpoint' ? (
@@ -406,11 +449,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                     <button
                       type="button"
                       className={btn}
-                      onClick={() =>
-                        setRunCtxText(
-                          JSON.stringify(defaultEndpointCtx(String(draft.config.path ?? '')), null, 2),
-                        )
-                      }
+                      onClick={() => setEndpointCtxFromPath(draft.config.path)}
                     >
                       <RefreshCw size={14} /> 重置参数
                     </button>
@@ -475,6 +514,19 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
           </div>
         )}
       </div>
+
+      {metaModal ? (
+        <MetaModal
+          key={`${metaModal.mode}-${draft?.id ?? 'new'}`}
+          title={metaModal.mode === 'create' ? `新建${config.label}` : `编辑${config.label}元数据`}
+          submitLabel={metaModal.mode === 'create' ? '创建' : '保存'}
+          fields={config.fields}
+          initial={metaModal.config}
+          onClose={() => setMetaModal(null)}
+          onSubmit={metaModal.mode === 'create' ? createRecord : updateMeta}
+          notify={notify}
+        />
+      ) : null}
     </div>
   );
 }

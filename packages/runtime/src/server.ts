@@ -165,9 +165,9 @@ export async function startRuntime(options: RuntimeOptions = {}) {
   app.get('/__platform/bootstrap', async (c) => {
     const pages = await Promise.all(
       store.list('page').map(async (rec) => {
-        const compiled = await compileClientCode(rec.name, rec.code, rec.updatedAt);
+        const compiled = await compileClientCode(rec.id, rec.code, rec.updatedAt);
         return {
-          name: rec.name,
+          id: rec.id,
           config: rec.config,
           code: compiled.code,
           error: compiled.error,
@@ -184,12 +184,13 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     return c.json({ app: { name: 'Platform' }, pages, modules });
   });
 
-  // ---------- 模块测试运行 ----------
+  // ---------- 测试运行：共享模块指定函数，或接口/定时任务记录自身的代码 ----------
   app.post('/__platform/run', async (c) => {
     const payload = (await readBodyOptional(c)) as any;
     if (!payload || typeof payload !== 'object') throw new PlatformError(400, '请求体格式错误');
+    const recordId = typeof payload.recordId === 'string' ? payload.recordId : '';
     const moduleFile = typeof payload.file === 'string' ? payload.file.trim() : '';
-    if (!moduleFile) throw new PlatformError(400, '请提供 file');
+    if (!recordId && !moduleFile) throw new PlatformError(400, '请提供 file 或 recordId');
     const handler =
       typeof payload.handler === 'string' && payload.handler.trim() ? payload.handler.trim() : 'main';
     const extra = payload.ctx && typeof payload.ctx === 'object' ? payload.ctx : {};
@@ -201,11 +202,18 @@ export async function startRuntime(options: RuntimeOptions = {}) {
       headers: extra.headers && typeof extra.headers === 'object' ? extra.headers : {},
       body: extra.body,
       db: db.api(),
-      log: (...args: unknown[]) => console.log(`[run ${moduleFile}#${handler}]`, ...args),
+      log: (...args: unknown[]) => console.log(`[run ${recordId || `${moduleFile}#${handler}`}]`, ...args),
     };
     const startedAt = Date.now();
     try {
-      const result = await callModule(moduleFile, handler, ctx);
+      let result: unknown;
+      if (recordId) {
+        const rec = store.get(recordId);
+        if (!rec) throw new PlatformError(404, '记录不存在');
+        result = await modules.createSession().invokeCode(rec.code, ctx, rec.name);
+      } else {
+        result = await callModule(moduleFile, handler, ctx);
+      }
       return c.json({ ok: true, result: toJsonSafe(result), durationMs: Date.now() - startedAt });
     } catch (err) {
       return c.json({ ok: false, error: errorMessage(err), durationMs: Date.now() - startedAt });
@@ -284,7 +292,6 @@ export async function startRuntime(options: RuntimeOptions = {}) {
       let body: unknown;
       if (method !== 'GET' && method !== 'HEAD') body = await readBodyOptional(c);
 
-      const handler = String(cfg.handler || 'main');
       const ctx = {
         method,
         path: pathname,
@@ -293,10 +300,10 @@ export async function startRuntime(options: RuntimeOptions = {}) {
         body,
         headers: Object.fromEntries(c.req.raw.headers.entries()),
         db: db.api(),
-        log: (...args: unknown[]) => console.log(`[${ep.name}#${handler}]`, ...args),
+        log: (...args: unknown[]) => console.log(`[${ep.name}]`, ...args),
       };
       try {
-        const result = await callModule(ep.name, handler, ctx);
+        const result = await modules.createSession().invokeCode(ep.code, ctx, ep.name);
         if (result === undefined) return c.body(null, 204);
         return c.body(JSON.stringify(toJsonSafe(result)), 200, {
           'Content-Type': 'application/json; charset=utf-8',

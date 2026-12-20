@@ -13,7 +13,7 @@ export interface PlatformRecord {
 export interface RecordDraft {
   id?: string;
   type: RecordType;
-  name: string;
+  name?: string;
   config: Record<string, any>;
   code: string;
 }
@@ -30,8 +30,6 @@ export interface JobState {
   id: string;
   name: string;
   schedule: string;
-  file: string;
-  handler: string;
   enabled: boolean;
   running: boolean;
   lastRun?: string;

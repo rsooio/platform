@@ -1,4 +1,4 @@
-import { Boxes, Clock, FileCode2, FileText, Route } from 'lucide-react';
+import { Clock, FileCode2, FileText, Route } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 export type CodeType = 'page' | 'module' | 'endpoint' | 'cron';
@@ -16,8 +16,6 @@ export interface CodeTypeConfig {
   label: string;
   icon: LucideIcon;
   fields: FieldDef[];
-  backend: boolean;
-  defaultPath: (suffix: string) => string;
   defaultConfig: (suffix: string) => Record<string, any>;
   defaultCode: () => string;
   describe: (rec: { config: Record<string, any> }) => string;
@@ -38,19 +36,21 @@ module.exports = function NewPage() {
 };
 `;
 
-const TEMPLATE_BACKEND = `exports.main = async (ctx) => {
+const TEMPLATE_ENDPOINT = `module.exports = async (ctx) => {
   return { ok: true };
 };
 `;
 
-const TEMPLATE_CRON = `exports.main = async (ctx) => {
+const TEMPLATE_CRON = `module.exports = async (ctx) => {
   ctx.log('运行', new Date().toISOString());
   return { ok: true };
 };
 `;
 
-export const CODE_TYPE_LIST: CodeType[] = ['page', 'endpoint', 'cron', 'module'];
-export const RECORD_TYPE_LIST: CodeType[] = ['page', 'endpoint', 'cron'];
+const TEMPLATE_MODULE = `exports.main = async (ctx) => {
+  return { ok: true };
+};
+`;
 
 export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
   page: {
@@ -61,8 +61,6 @@ export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
       { key: 'route', label: '路由', kind: 'text', placeholder: '/about/:name' },
       { key: 'title', label: '标题', kind: 'text', placeholder: '浏览器标题' },
     ],
-    backend: false,
-    defaultPath: (suffix) => `pages/${suffix}.jsx`,
     defaultConfig: (suffix) => ({ route: `/${suffix}`, title: '新页面' }),
     defaultCode: () => TEMPLATE_PAGE,
     describe: (rec) => String(rec.config.route ?? ''),
@@ -74,12 +72,9 @@ export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
     fields: [
       { key: 'method', label: '方法', kind: 'select', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
       { key: 'path', label: '路径', kind: 'text', placeholder: '/api/hello' },
-      { key: 'handler', label: '函数', kind: 'text', placeholder: 'main' },
     ],
-    backend: true,
-    defaultPath: (suffix) => `api/${suffix}.js`,
-    defaultConfig: (suffix) => ({ method: 'GET', path: `/api/${suffix}`, handler: 'main' }),
-    defaultCode: () => TEMPLATE_BACKEND,
+    defaultConfig: (suffix) => ({ method: 'GET', path: `/api/${suffix}` }),
+    defaultCode: () => TEMPLATE_ENDPOINT,
     describe: (rec) => `${rec.config.method ?? ''} ${rec.config.path ?? ''}`,
   },
   cron: {
@@ -88,12 +83,9 @@ export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
     icon: Clock,
     fields: [
       { key: 'schedule', label: 'Cron 表达式', kind: 'text', placeholder: '*/30 * * * *' },
-      { key: 'handler', label: '函数', kind: 'text', placeholder: 'main' },
       { key: 'enabled', label: '启用', kind: 'checkbox' },
     ],
-    backend: true,
-    defaultPath: (suffix) => `jobs/${suffix}.js`,
-    defaultConfig: () => ({ schedule: '*/5 * * * *', handler: 'main', enabled: true }),
+    defaultConfig: () => ({ schedule: '*/5 * * * *', enabled: true }),
     defaultCode: () => TEMPLATE_CRON,
     describe: (rec) => `${rec.config.schedule ?? ''}${rec.config.enabled === false ? '（已停用）' : ''}`,
   },
@@ -102,17 +94,11 @@ export const CODE_TYPE_CONFIG: Record<CodeType, CodeTypeConfig> = {
     label: '模块',
     icon: FileCode2,
     fields: [],
-    backend: true,
-    defaultPath: (suffix) => `lib/${suffix}.js`,
     defaultConfig: () => ({}),
-    defaultCode: () => TEMPLATE_BACKEND,
+    defaultCode: () => TEMPLATE_MODULE,
     describe: () => '',
   },
 };
-
-export function isCodeType(type: string): type is CodeType {
-  return (CODE_TYPE_LIST as string[]).includes(type);
-}
 
 export function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 6);

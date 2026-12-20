@@ -38,7 +38,7 @@ exports.remove = (id) => {
 };
 `;
 
-const API_HELLO = `exports.greet = async (ctx) => {
+const API_HELLO = `module.exports = async (ctx) => {
   const name = String(ctx.query.name || 'World');
   return {
     message: '你好，' + name + '！',
@@ -47,29 +47,29 @@ const API_HELLO = `exports.greet = async (ctx) => {
 };
 `;
 
-const API_TODOS_LIST = `const todos = require('../../lib/todos');
+const API_TODOS_LIST = `const todos = require('lib/todos');
 
-exports.main = async () => ({ items: todos.list() });
+module.exports = async () => ({ items: todos.list() });
 `;
 
-const API_TODOS_CREATE = `const todos = require('../../lib/todos');
+const API_TODOS_CREATE = `const todos = require('lib/todos');
 
-exports.main = async (ctx) => ({ items: todos.create(ctx.body) });
+module.exports = async (ctx) => ({ items: todos.create(ctx.body) });
 `;
 
-const API_TODOS_TOGGLE = `const todos = require('../../lib/todos');
+const API_TODOS_TOGGLE = `const todos = require('lib/todos');
 
-exports.main = async (ctx) => ({ items: todos.toggle(ctx.params.id) });
+module.exports = async (ctx) => ({ items: todos.toggle(ctx.params.id) });
 `;
 
-const API_TODOS_REMOVE = `const todos = require('../../lib/todos');
+const API_TODOS_REMOVE = `const todos = require('lib/todos');
 
-exports.main = async (ctx) => ({ items: todos.remove(ctx.params.id) });
+module.exports = async (ctx) => ({ items: todos.remove(ctx.params.id) });
 `;
 
 const JOB_HEARTBEAT = `const db = require('db');
 
-exports.main = async (ctx) => {
+module.exports = async (ctx) => {
   const count = db.model('todos').count();
   ctx.log('心跳：当前待办数量', count);
   return { todos: count, at: new Date().toISOString() };
@@ -204,7 +204,7 @@ module.exports = function Todos() {
 `;
 
 const PAGE_ABOUT = `const { useParams, useSearchParams, Link } = require('react-router-dom');
-const Badge = require('../components/Badge');
+const Badge = require('components/Badge');
 
 module.exports = function About() {
   const { name } = useParams();
@@ -233,25 +233,25 @@ export function seedStore(store: Store): void {
     ],
   }, '');
 
-  // 共享模块
+  // 共享代码
   put('module', 'lib/validate.js', {}, LIB_VALIDATE);
   put('module', 'lib/todos.js', {}, LIB_TODOS);
-
-  // 接口文件
-  put('endpoint', 'api/hello.js', { method: 'GET', path: '/api/hello', handler: 'greet' }, API_HELLO);
-  put('endpoint', 'api/todos/list.js', { method: 'GET', path: '/api/todos', handler: 'main' }, API_TODOS_LIST);
-  put('endpoint', 'api/todos/create.js', { method: 'POST', path: '/api/todos', handler: 'main' }, API_TODOS_CREATE);
-  put('endpoint', 'api/todos/toggle.js', { method: 'PATCH', path: '/api/todos/:id', handler: 'main' }, API_TODOS_TOGGLE);
-  put('endpoint', 'api/todos/remove.js', { method: 'DELETE', path: '/api/todos/:id', handler: 'main' }, API_TODOS_REMOVE);
-
-  // 定时任务文件
-  put('cron', 'jobs/heartbeat.js', { schedule: '*/30 * * * *', handler: 'main', enabled: true }, JOB_HEARTBEAT);
-
-  // 前端组件与页面
   put('module', 'components/Badge.jsx', {}, SHARED_BADGE);
-  put('page', 'pages/home.jsx', { route: '/', title: '首页' }, PAGE_HOME);
-  put('page', 'pages/todos.jsx', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
-  put('page', 'pages/about.jsx', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);
+
+  // 接口
+  put('endpoint', 'GET /api/hello', { method: 'GET', path: '/api/hello' }, API_HELLO);
+  put('endpoint', 'GET /api/todos', { method: 'GET', path: '/api/todos' }, API_TODOS_LIST);
+  put('endpoint', 'POST /api/todos', { method: 'POST', path: '/api/todos' }, API_TODOS_CREATE);
+  put('endpoint', 'PATCH /api/todos/:id', { method: 'PATCH', path: '/api/todos/:id' }, API_TODOS_TOGGLE);
+  put('endpoint', 'DELETE /api/todos/:id', { method: 'DELETE', path: '/api/todos/:id' }, API_TODOS_REMOVE);
+
+  // 定时任务
+  put('cron', '*/30 * * * *', { schedule: '*/30 * * * *', enabled: true }, JOB_HEARTBEAT);
+
+  // 页面
+  put('page', '/', { route: '/', title: '首页' }, PAGE_HOME);
+  put('page', '/todos', { route: '/todos', title: '待办事项' }, PAGE_TODOS);
+  put('page', '/about/:name', { route: '/about/:name', title: '关于' }, PAGE_ABOUT);
 }
 
 export function seedDb(db: Db): void {

@@ -8,8 +8,6 @@ export interface JobState {
   id: string;
   name: string;
   schedule: string;
-  file: string;
-  handler: string;
   enabled: boolean;
   running: boolean;
   lastRun?: string;
@@ -71,31 +69,19 @@ export class Scheduler {
       seen.add(rec.id);
       const cfg = rec.config ?? {};
       const schedule = String(cfg.schedule ?? '');
-      const file = rec.name;
-      const handler = String(cfg.handler || 'main');
       const enabled = cfg.enabled !== false;
 
       let state = this.states.get(rec.id);
       if (!state) {
-        state = {
-          id: rec.id,
-          name: rec.name,
-          schedule,
-          file,
-          handler,
-          enabled,
-          running: false,
-        };
+        state = { id: rec.id, name: rec.name, schedule, enabled, running: false };
         this.states.set(rec.id, state);
       } else {
         state.name = rec.name;
         state.schedule = schedule;
-        state.file = file;
-        state.handler = handler;
         state.enabled = enabled;
       }
 
-      const key = JSON.stringify([schedule, file, handler, enabled]);
+      const key = JSON.stringify([schedule, enabled]);
       const existing = this.tasks.get(rec.id);
       if (existing && existing.key === key) continue;
       if (existing) {
@@ -152,9 +138,11 @@ export class Scheduler {
     const startedAt = Date.now();
     const result: RunResult = { ok: false, durationMs: 0 };
     try {
+      const rec = this.store.get(id);
+      if (!rec) throw new PlatformError(404, '定时任务不存在');
       const ctx = {
         trigger,
-        job: { id: state.id, name: state.name, schedule: state.schedule, file: state.file },
+        job: { id: state.id, name: state.name, schedule: state.schedule },
         method: 'CRON',
         path: '',
         params: {},
@@ -163,7 +151,7 @@ export class Scheduler {
         db: this.db.api(),
         log: (...args: unknown[]) => console.log(`[cron:${state.name}]`, ...args),
       };
-      const value = await this.modules.createSession().invoke(state.file, state.handler, ctx);
+      const value = await this.modules.createSession().invokeCode(rec.code, ctx, `定时任务 ${state.name}`);
       state.lastRun = new Date().toISOString();
       state.lastResult = toJsonSafe(value);
       state.lastError = undefined;

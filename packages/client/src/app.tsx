@@ -58,7 +58,7 @@ function NotFound() {
 
 /**
  * 把一份 BootstrapData 组装成 React 应用：
- * 注册页面/组件模块 -> 生成路由表 -> 渲染。
+ * 注册页面与共享代码模块 -> 生成路由表 -> 渲染。
  */
 export function startApp(data: BootstrapData): void {
   const loader = createLoader(data, runtimeExports);
@@ -68,7 +68,7 @@ export function startApp(data: BootstrapData): void {
     const routePath = page.config.route || '/';
     let element: React.ReactNode;
     try {
-      const Page = loader.getPage(page.name);
+      const Page = loader.getPage(page.id);
       element = (
         <PageShell title={page.config.title} appName={appName}>
           <Page />
@@ -76,7 +76,7 @@ export function startApp(data: BootstrapData): void {
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      element = <PageLoadError name={page.name} message={message} />;
+      element = <PageLoadError name={page.config.route || page.id} message={message} />;
     }
     return { path: routePath, element, errorElement: <RouteError /> };
   });
