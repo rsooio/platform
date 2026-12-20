@@ -2,16 +2,14 @@ import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import * as RouterDOM from 'react-router-dom';
 import * as jsxRuntime from 'react/jsx-runtime';
-import * as runtime from './runtime.ts';
 import type { BootstrapData } from './types.ts';
 
-export type RuntimeExports = typeof runtime & {
+export type RuntimeExports = {
   h: typeof React.createElement;
   React: typeof React;
 };
 
 export const runtimeExports: RuntimeExports = {
-  ...runtime,
   h: React.createElement,
   React,
 };

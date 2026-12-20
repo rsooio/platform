@@ -39,8 +39,8 @@ export const dataApi = {
 };
 
 export const runApi = {
-  run: (file: string, handler: string, ctx: Record<string, unknown>) =>
-    request<RunResult>('/run', { method: 'POST', body: { file, handler, ctx } }),
+  run: (file: string, handler: string, ctx: Record<string, unknown>, appKey?: string) =>
+    request<RunResult>('/run', { method: 'POST', body: { file, handler, ctx, ...(appKey ? { appKey } : {}) } }),
   runRecord: (recordId: string, ctx: Record<string, unknown>) =>
     request<RunResult>('/run', { method: 'POST', body: { recordId, ctx } }),
   crons: async (): Promise<JobState[]> => (await request<{ jobs: JobState[] }>('/crons')).jobs,
@@ -48,10 +48,18 @@ export const runApi = {
 };
 
 export const dbApi = {
-  rows: (model: string) =>
-    request<{ model: PlatformRecord; rows: Row[] }>(`/db/${encodeURIComponent(model)}/rows`),
-  saveRow: (model: string, payload: Record<string, unknown>) =>
-    request<{ row: Row }>(`/db/${encodeURIComponent(model)}/rows`, { method: 'POST', body: payload }),
-  removeRow: (model: string, id: string) =>
-    request<{ ok: true }>(`/db/${encodeURIComponent(model)}/rows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  rows: (appKey: string, model: string) =>
+    request<{ model: PlatformRecord; rows: Row[] }>(
+      `/db/${encodeURIComponent(appKey)}/${encodeURIComponent(model)}/rows`,
+    ),
+  saveRow: (appKey: string, model: string, payload: Record<string, unknown>) =>
+    request<{ row: Row }>(`/db/${encodeURIComponent(appKey)}/${encodeURIComponent(model)}/rows`, {
+      method: 'POST',
+      body: payload,
+    }),
+  removeRow: (appKey: string, model: string, id: string) =>
+    request<{ ok: true }>(
+      `/db/${encodeURIComponent(appKey)}/${encodeURIComponent(model)}/rows/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
 };

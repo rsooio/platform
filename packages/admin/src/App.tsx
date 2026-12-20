@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowserRouter,
-  Link,
   Navigate,
   NavLink,
   Route,
@@ -10,15 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import {
-  Clock,
-  Code,
-  Database,
-  FileText,
-  LayoutGrid,
-  RefreshCw,
-  Route as RouteIcon,
-} from 'lucide-react';
+import { Clock, Code, Database, LayoutGrid, RefreshCw, Route as RouteIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { dataApi, errorText } from './api.ts';
 import type { PlatformRecord } from './types.ts';
@@ -26,26 +17,21 @@ import { RecordsView } from './components/RecordsView.tsx';
 import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
 import { TypesView } from './components/TypesView.tsx';
-import { AppsView } from './components/AppsView.tsx';
-import { btnPrimary, cx } from './ui.tsx';
+import { FrontendsView } from './components/FrontendsView.tsx';
+import { AppSwitcher } from './components/AppSwitcher.tsx';
+import { cx } from './ui.tsx';
 import { setDefinitionNavigator, syncSharedModules } from './monaco.ts';
 
-type AppView = 'pages' | 'endpoints' | 'crons';
-
 interface NavItem {
-  key: AppView;
+  key: string;
   label: string;
   icon: LucideIcon;
 }
 
 const APP_NAV: NavItem[] = [
-  { key: 'pages', label: '页面', icon: FileText },
+  { key: 'frontends', label: '前端应用', icon: LayoutGrid },
   { key: 'endpoints', label: '接口', icon: RouteIcon },
   { key: 'crons', label: '定时任务', icon: Clock },
-];
-
-const PLATFORM_NAV: Array<{ key: string; label: string; icon: LucideIcon }> = [
-  { key: 'code', label: '代码', icon: Code },
   { key: 'database', label: '数据库', icon: Database },
 ];
 
@@ -61,36 +47,23 @@ const navIdle = 'text-slate-600 hover:bg-slate-100 hover:text-slate-900';
 const topLink =
   'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm text-slate-600 transition hover:bg-slate-100 hover:text-slate-900';
 
-function TopNavLink({ to, label, icon, end }: { to: string; label: string; icon: LucideIcon; end?: boolean }) {
-  const Icon = icon;
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}
-    >
-      <Icon size={15} /> {label}
-    </NavLink>
-  );
-}
-
-function AppNavLink({ appKey, item }: { appKey: string | null; item: NavItem }) {
-  const Icon = item.icon;
-  if (!appKey) {
+function RootRedirect({ apps }: { apps: PlatformRecord[] }) {
+  if (apps.length === 0) {
     return (
-      <span className={cx(navBase, 'cursor-not-allowed text-slate-300')}>
-        <Icon size={15} /> {item.label}
-      </span>
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-slate-500">
+        <div className="text-base font-medium text-slate-700">暂无应用</div>
+        <div className="text-xs text-slate-400">点击左上角按钮新建应用</div>
+      </div>
     );
   }
-  return (
-    <NavLink
-      to={`/apps/${encodeURIComponent(appKey)}/${item.key}`}
-      className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}
-    >
-      <Icon size={15} /> {item.label}
-    </NavLink>
-  );
+  let last: string | null = null;
+  try {
+    last = window.localStorage.getItem('platform:lastApp');
+  } catch {
+    // ignore
+  }
+  const target = apps.find((app) => app.name === last) ?? apps[0];
+  return <Navigate to={`/apps/${encodeURIComponent(target.name)}/endpoints`} replace />;
 }
 
 interface RecordsRouteProps {
@@ -101,38 +74,65 @@ interface RecordsRouteProps {
 }
 
 function RecordsRoute({ type, records, reload, notify }: RecordsRouteProps) {
-  const { appKey = '', id } = useParams();
+  const { appKey = '', frontendKey, id } = useParams();
   const navigate = useNavigate();
-  const base = RECORD_BASE[type];
-  const appExists = records.some((rec) => rec.type === 'app' && rec.name === appKey);
-  if (!appExists) {
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-slate-500">
-        <div>应用不存在：{appKey}</div>
-        <Link className={btnPrimary} to="/apps">
-          返回应用列表
-        </Link>
-      </div>
+  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
+  if (!app) return <Navigate to="/" replace />;
+
+  let prefix: string;
+  if (type === 'page') {
+    const frontend = records.find(
+      (rec) => rec.type === 'frontend' && rec.appKey === appKey && rec.name === frontendKey,
     );
+    if (!frontend) return <Navigate to={`/apps/${encodeURIComponent(appKey)}/frontends`} replace />;
+    prefix = `/apps/${encodeURIComponent(appKey)}/frontends/${encodeURIComponent(frontend.name)}/pages`;
+  } else {
+    prefix = `/apps/${encodeURIComponent(appKey)}/${RECORD_BASE[type]}`;
   }
+
   return (
     <RecordsView
-      key={`${type}-${appKey}`}
+      key={`${type}-${appKey}-${frontendKey ?? ''}`}
       type={type}
       appKey={appKey}
+      frontendKey={frontendKey}
       records={records}
       reload={reload}
       notify={notify}
       selectedId={id ?? null}
-      onSelect={(next) =>
-        navigate(
-          next
-            ? `/apps/${encodeURIComponent(appKey)}/${base}/${encodeURIComponent(next)}`
-            : `/apps/${encodeURIComponent(appKey)}/${base}`,
-        )
-      }
+      onSelect={(next) => navigate(next ? `${prefix}/${encodeURIComponent(next)}` : prefix)}
     />
   );
+}
+
+function FrontendsRoute({
+  records,
+  reload,
+  notify,
+}: {
+  records: PlatformRecord[];
+  reload: () => Promise<void>;
+  notify: (message: string, kind?: 'ok' | 'error') => void;
+}) {
+  const { appKey = '' } = useParams();
+  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
+  if (!app) return <Navigate to="/" replace />;
+  return <FrontendsView appKey={appKey} records={records} reload={reload} notify={notify} />;
+}
+
+function DatabaseRoute({
+  records,
+  reload,
+  notify,
+}: {
+  records: PlatformRecord[];
+  reload: () => Promise<void>;
+  notify: (message: string, kind?: 'ok' | 'error') => void;
+}) {
+  const { appKey = '' } = useParams();
+  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
+  if (!app) return <Navigate to="/" replace />;
+  return <DatabaseView records={records} reload={reload} notify={notify} />;
 }
 
 interface ToastState {
@@ -157,9 +157,10 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
     () => records.filter((rec) => rec.type === 'app').sort((a, b) => a.name.localeCompare(b.name)),
     [records],
   );
-  const appRouteMatch = location.pathname.match(/\/apps\/([^/]+)\/(pages|endpoints|crons)(?:\/|$)/);
+  const appRouteMatch = location.pathname.match(
+    /\/apps\/([^/]+)\/(frontends|endpoints|crons|database)(?:\/|$)/,
+  );
   const routeAppKey = appRouteMatch ? decodeURIComponent(appRouteMatch[1]) : null;
-  const routeView = appRouteMatch ? (appRouteMatch[2] as AppView) : null;
   const routeAppValid = routeAppKey && apps.some((app) => app.name === routeAppKey) ? routeAppKey : null;
 
   const [lastAppKey, setLastAppKey] = useState<string | null>(() => {
@@ -184,17 +185,7 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
   const activeAppKey =
     routeAppValid ??
     (lastAppKey && apps.some((app) => app.name === lastAppKey) ? lastAppKey : apps[0]?.name ?? null);
-
-  const switchApp = (key: string) => {
-    if (!key) return;
-    setLastAppKey(key);
-    try {
-      window.localStorage.setItem('platform:lastApp', key);
-    } catch {
-      // ignore
-    }
-    navigate(`/apps/${encodeURIComponent(key)}/${routeView ?? 'pages'}`);
-  };
+  const activeApp = activeAppKey ? apps.find((app) => app.name === activeAppKey) ?? null : null;
 
   useEffect(() => {
     setDefinitionNavigator(({ path, line, column }) => {
@@ -212,34 +203,28 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-3">
-        <NavLink to="/apps" className="mr-3 px-1 text-sm font-semibold tracking-tight text-slate-900">
-          Platform
-        </NavLink>
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-2">
+        <AppSwitcher apps={apps} activeAppKey={activeAppKey} reload={reload} notify={notify} />
+        <span className="mx-1 h-5 w-px bg-slate-200" />
         <nav className="flex items-center gap-0.5">
-          <TopNavLink to="/apps" label="应用" icon={LayoutGrid} end />
-          <select
-            value={activeAppKey ?? ''}
-            onChange={(e) => switchApp(e.target.value)}
-            title="切换应用"
-            className="mx-1 max-w-44 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-700 outline-none transition focus:border-blue-500"
-          >
-            {apps.length === 0 ? <option value="">无应用</option> : null}
-            {apps.length > 0 && !activeAppKey ? <option value="">选择应用</option> : null}
-            {apps.map((app) => (
-              <option key={app.id} value={app.name}>
-                {app.name}
-                {app.config.title ? ` · ${app.config.title}` : ''}
-              </option>
-            ))}
-          </select>
-          {APP_NAV.map((item) => (
-            <AppNavLink key={item.key} appKey={activeAppKey} item={item} />
-          ))}
-          <span className="mx-2 h-4 w-px bg-slate-200" />
-          {PLATFORM_NAV.map((item) => (
-            <TopNavLink key={item.key} to={`/${item.key}`} label={item.label} icon={item.icon} />
-          ))}
+          {activeApp
+            ? APP_NAV.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.key}
+                    to={`/apps/${encodeURIComponent(activeApp.name)}/${item.key}`}
+                    className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}
+                  >
+                    <Icon size={15} /> {item.label}
+                  </NavLink>
+                );
+              })
+            : null}
+          {activeApp ? <span className="mx-2 h-4 w-px bg-slate-200" /> : null}
+          <NavLink to="/code" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
+            <Code size={15} /> 代码
+          </NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-0.5">
           <button type="button" onClick={onRefresh} className={topLink}>
@@ -253,14 +238,17 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">加载中…</div>
         ) : (
           <Routes>
-            <Route index element={<Navigate to="/apps" replace />} />
-            <Route path="apps" element={<AppsView records={records} reload={reload} notify={notify} />} />
+            <Route index element={<RootRedirect apps={apps} />} />
             <Route
-              path="apps/:appKey/pages"
+              path="apps/:appKey/frontends"
+              element={<FrontendsRoute records={records} reload={reload} notify={notify} />}
+            />
+            <Route
+              path="apps/:appKey/frontends/:frontendKey/pages"
               element={<RecordsRoute type="page" records={records} reload={reload} notify={notify} />}
             />
             <Route
-              path="apps/:appKey/pages/:id"
+              path="apps/:appKey/frontends/:frontendKey/pages/:id"
               element={<RecordsRoute type="page" records={records} reload={reload} notify={notify} />}
             />
             <Route
@@ -280,23 +268,17 @@ function Shell({ records, reload, onRefresh, notify, loaded, toast }: ShellProps
               element={<RecordsRoute type="cron" records={records} reload={reload} notify={notify} />}
             />
             <Route
-              path="code"
-              element={<CodeView records={records} reload={reload} notify={notify} />}
+              path="apps/:appKey/database"
+              element={<DatabaseRoute records={records} reload={reload} notify={notify} />}
             />
             <Route
-              path="code/*"
-              element={<CodeView records={records} reload={reload} notify={notify} />}
+              path="apps/:appKey/database/:model"
+              element={<DatabaseRoute records={records} reload={reload} notify={notify} />}
             />
-            <Route
-              path="database"
-              element={<DatabaseView records={records} reload={reload} notify={notify} />}
-            />
-            <Route
-              path="database/:model"
-              element={<DatabaseView records={records} reload={reload} notify={notify} />}
-            />
+            <Route path="code" element={<CodeView records={records} reload={reload} notify={notify} />} />
+            <Route path="code/*" element={<CodeView records={records} reload={reload} notify={notify} />} />
             <Route path="types" element={<TypesView />} />
-            <Route path="*" element={<Navigate to="/apps" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         )}
       </main>

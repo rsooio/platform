@@ -149,6 +149,10 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
     [records],
   );
   const tree = useMemo(() => buildTree(files), [files]);
+  const contextApps = useMemo(
+    () => records.filter((rec) => rec.type === 'app').sort((a, b) => a.name.localeCompare(b.name)),
+    [records],
+  );
   const selectedRecord = selectedName ? (files.find((rec) => rec.name === selectedName) ?? null) : null;
 
   const [draft, setDraft] = useState<FileDraft | null>(null);
@@ -157,6 +161,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const [newPath, setNewPath] = useState('');
   const [runHandler, setRunHandler] = useState('main');
   const [runCtxText, setRunCtxText] = useState(DEFAULT_CTX);
+  const [runAppKey, setRunAppKey] = useState('');
   const [output, setOutput] = useState('');
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
@@ -298,7 +303,12 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
       fileName = saved.name;
     }
     try {
-      const res = await runApi.run(fileName, runHandler.trim() || 'main', ctx as Record<string, unknown>);
+      const res = await runApi.run(
+        fileName,
+        runHandler.trim() || 'main',
+        ctx as Record<string, unknown>,
+        runAppKey || undefined,
+      );
       setOutput(formatRunResult(res));
     } catch (err) {
       notify(errorText(err), 'error');
@@ -424,7 +434,22 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
             {canRun ? (
               <div className="border-t border-slate-200 bg-white px-4 py-3">
                 <div className="flex items-end gap-3">
-                  <label className="flex w-36 shrink-0 flex-col gap-1 text-xs text-slate-500">
+                  <label className="flex w-40 shrink-0 flex-col gap-1 text-xs text-slate-500">
+                    应用（db/fetch 上下文）
+                    <select
+                      className={cx(inputCls, 'text-xs')}
+                      value={runAppKey}
+                      onChange={(e) => setRunAppKey(e.target.value)}
+                    >
+                      <option value="">无应用上下文</option>
+                      {contextApps.map((app) => (
+                        <option key={app.id} value={app.name}>
+                          {app.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex w-24 shrink-0 flex-col gap-1 text-xs text-slate-500">
                     函数
                     <input
                       className={cx(inputCls, 'font-mono')}

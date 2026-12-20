@@ -143,6 +143,7 @@ function RowFieldInput({
 }
 
 interface RowModalProps {
+  appKey: string;
   model: PlatformRecord;
   fields: ModelField[];
   row: Row | null;
@@ -151,7 +152,7 @@ interface RowModalProps {
   notify: (message: string, kind?: 'ok' | 'error') => void;
 }
 
-function RowModal({ model, fields, row, onClose, onSaved, notify }: RowModalProps) {
+function RowModal({ appKey, model, fields, row, onClose, onSaved, notify }: RowModalProps) {
   const [values, setValues] = useState<Record<string, any>>(() => toFormValues(fields, row));
   const [saving, setSaving] = useState(false);
 
@@ -204,7 +205,7 @@ function RowModal({ model, fields, row, onClose, onSaved, notify }: RowModalProp
     setSaving(true);
     try {
       const body = row?.id ? { ...payload, id: row.id } : payload;
-      await dbApi.saveRow(model.name, body);
+      await dbApi.saveRow(appKey, model.name, body);
       await onSaved();
       notify(row ? '记录已更新' : '记录已新增');
       onClose();
@@ -256,7 +257,7 @@ interface DatabaseViewProps {
 }
 
 export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
-  const { model: modelParam } = useParams();
+  const { appKey = '', model: modelParam } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedName = modelParam ?? null;
@@ -269,8 +270,11 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
   };
 
   const models = useMemo(
-    () => records.filter((rec) => rec.type === 'model').sort((a, b) => a.name.localeCompare(b.name)),
-    [records],
+    () =>
+      records
+        .filter((rec) => rec.type === 'model' && rec.appKey === appKey)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [records, appKey],
   );
 
   const [rows, setRows] = useState<Row[]>([]);
@@ -318,7 +322,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
   const loadRows = async (name: string) => {
     setLoadingRows(true);
     try {
-      const res = await dbApi.rows(name);
+      const res = await dbApi.rows(appKey, name);
       setRows(res.rows);
     } catch (err) {
       notify(errorText(err), 'error');
@@ -328,10 +332,10 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
   };
 
   const selectModel = (model: PlatformRecord) => {
-    navigate(`/database/${encodeURIComponent(model.name)}`);
+    navigate(`/apps/${encodeURIComponent(appKey)}/database/${encodeURIComponent(model.name)}`);
   };
 
-  // 选中的模型由 URL（/database/:model）决定
+  // 选中的模型由 URL（/apps/:appKey/database/:model）决定
   useEffect(() => {
     if (!selectedName) {
       setRows([]);
@@ -339,7 +343,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
       setSearch('');
       return;
     }
-    const model = records.find((rec) => rec.type === 'model' && rec.name === selectedName);
+    const model = records.find((rec) => rec.type === 'model' && rec.appKey === appKey && rec.name === selectedName);
     if (!model) {
       setRows([]);
       setSchemaText('');
@@ -350,7 +354,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
     setSchemaText(JSON.stringify(getFields(model), null, 2));
     void loadRows(selectedName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedName, selectedModel?.id]);
+  }, [appKey, selectedName, selectedModel?.id]);
 
   const createModel = async () => {
     const name = newModelName.trim();
@@ -370,12 +374,12 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
       return;
     }
     try {
-      const rec = await dataApi.save({ type: 'model', name, config: { fields: parsed }, code: '' });
+      const rec = await dataApi.save({ type: 'model', appKey, name, config: { fields: parsed }, code: '' });
       await reload();
       setCreateOpen(false);
       setNewModelName('');
       setNewModelFields(DEFAULT_FIELDS_JSON);
-      navigate(`/database/${encodeURIComponent(rec.name)}?tab=schema`);
+      navigate(`/apps/${encodeURIComponent(appKey)}/database/${encodeURIComponent(rec.name)}?tab=schema`);
       notify(`已创建模型 ${rec.name}`);
     } catch (err) {
       notify(errorText(err), 'error');
@@ -388,7 +392,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
     try {
       await dataApi.remove(selectedModel.id);
       await reload();
-      navigate('/database');
+      navigate(`/apps/${encodeURIComponent(appKey)}/database`);
       notify('已删除模型');
     } catch (err) {
       notify(errorText(err), 'error');
@@ -412,6 +416,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
       const rec = await dataApi.save({
         id: selectedModel.id,
         type: 'model',
+        appKey,
         name: selectedModel.name,
         config: { fields: parsed },
         code: '',
@@ -429,7 +434,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
     if (!selectedModel) return;
     if (!window.confirm('确定删除这条记录吗？')) return;
     try {
-      await dbApi.removeRow(selectedModel.name, row.id);
+      await dbApi.removeRow(appKey, selectedModel.name, row.id);
       await loadRows(selectedModel.name);
       notify('记录已删除');
     } catch (err) {
@@ -713,6 +718,7 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
       {rowModal && selectedModel ? (
         <RowModal
           key={rowModal.row?.id ?? 'new'}
+          appKey={appKey}
           model={selectedModel}
           fields={fields}
           row={rowModal.row}

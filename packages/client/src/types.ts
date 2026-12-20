@@ -16,6 +16,7 @@ export interface PageData {
 
 export interface BootstrapData {
   app: { name: string; title?: string };
+  frontend?: { key: string; title?: string };
   pages: PageData[];
   modules: CompiledModule[];
 }

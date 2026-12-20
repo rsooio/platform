@@ -56,12 +56,6 @@ export const PLATFORM_TYPES = `declare module 'platform' {
   export type EndpointHandler = (ctx: EndpointContext) => any;
   export type CronHandler = (ctx: CronContext) => any;
 
-  export interface ApiOptions {
-    method?: string;
-    query?: Record<string, unknown>;
-    body?: unknown;
-    headers?: Record<string, string>;
-  }
 }
 
 type Row = import('platform').Row;
@@ -72,11 +66,21 @@ type CronJob = import('platform').CronJob;
 type CronContext = import('platform').CronContext;
 type EndpointHandler = import('platform').EndpointHandler;
 type CronHandler = import('platform').CronHandler;
-type ApiOptions = import('platform').ApiOptions;
 
 declare function require(id: string): any;
 declare const module: { exports: any };
 declare const exports: any;
+
+interface FetchResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<any>;
+  text(): Promise<string>;
+}
+declare function fetch(
+  url: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
+): Promise<FetchResponse>;
 
 declare namespace JSX {
   interface Element {
@@ -104,7 +108,6 @@ declare module 'db' {
 }
 
 declare module 'runtime' {
-  export function api<T = any>(path: string, options?: ApiOptions): Promise<T>;
   export const h: any;
   export const React: any;
 }

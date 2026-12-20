@@ -172,73 +172,133 @@ export async function startRuntime(options: RuntimeOptions = {}) {
 
   app.delete('/__platform/data/:id', (c) => {
     const removed = store.remove(c.req.param('id'));
-    if (removed.type === 'model') db.drop(removed.name);
+    if (removed.type === 'model') db.drop(removed.appKey || '', removed.name);
     return c.json({ ok: true });
   });
 
   // ---------- 完整配置包（供外部运行时按 appKey 获取） ----------
-  app.get('/__platform/config/:appKey', async (c) => {
-    const appRec = getAppRecord(c.req.param('appKey'));
+  const appMeta = (rec: PlatformRecord) => ({
+    key: rec.name,
+    title: String(rec.config?.title ?? ''),
+    dependencies: Array.isArray(rec.config?.dependencies) ? (rec.config.dependencies as string[]) : [],
+  });
+
+  const buildAppPackage = async (appRec: PlatformRecord) => {
     const byName = (a: PlatformRecord, b: PlatformRecord) => a.name.localeCompare(b.name);
 
-    const pages = await Promise.all(
-      store.list('page').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
-        id: rec.id,
-        name: rec.name,
-        config: rec.config,
-        ...(await compileCode('page', rec)),
-      })),
-    );
+    const frontends: Array<Record<string, unknown>> = [];
+    for (const fe of store
+      .list('frontend')
+      .filter((rec) => rec.appKey === appRec.name)
+      .sort(byName)) {
+      const pages = await Promise.all(
+        store
+          .list('page')
+          .filter((rec) => rec.appKey === appRec.name && rec.frontend === fe.name)
+          .sort(byName)
+          .map(async (rec) => ({
+            id: rec.id,
+            name: rec.name,
+            config: rec.config,
+            ...(await compileCode('page', rec)),
+          })),
+      );
+      frontends.push({
+        key: fe.name,
+        name: fe.name,
+        title: String(fe.config?.title ?? ''),
+        pages,
+      });
+    }
+
     const endpoints = await Promise.all(
-      store.list('endpoint').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
-        id: rec.id,
-        name: rec.name,
-        config: rec.config,
-        ...(await compileCode('endpoint', rec)),
-      })),
+      store
+        .list('endpoint')
+        .filter((rec) => rec.appKey === appRec.name)
+        .sort(byName)
+        .map(async (rec) => ({
+          id: rec.id,
+          name: rec.name,
+          config: rec.config,
+          ...(await compileCode('endpoint', rec)),
+        })),
     );
     const crons = await Promise.all(
-      store.list('cron').filter((rec) => rec.appKey === appRec.name).sort(byName).map(async (rec) => ({
-        id: rec.id,
-        name: rec.name,
-        config: rec.config,
-        ...(await compileCode('cron', rec)),
-      })),
+      store
+        .list('cron')
+        .filter((rec) => rec.appKey === appRec.name)
+        .sort(byName)
+        .map(async (rec) => ({
+          id: rec.id,
+          name: rec.name,
+          config: rec.config,
+          ...(await compileCode('cron', rec)),
+        })),
     );
+    const models = store
+      .list('model')
+      .filter((rec) => rec.appKey === appRec.name)
+      .sort(byName)
+      .map((rec) => ({ id: rec.id, name: rec.name, config: rec.config }));
+
+    return { app: appMeta(appRec), frontends, endpoints, crons, models };
+  };
+
+  app.get('/__platform/config/:appKey', async (c) => {
+    const appRec = getAppRecord(c.req.param('appKey'));
+    const own = await buildAppPackage(appRec);
     const modules = await Promise.all(
-      store.list('module').sort(byName).map(async (rec) => ({
-        name: rec.name,
-        ...(await compileCode('module', rec)),
-      })),
+      store
+        .list('module')
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(async (rec) => ({ name: rec.name, ...(await compileCode('module', rec)) })),
     );
-    const models = store.list('model').sort(byName).map((rec) => ({
-      id: rec.id,
-      name: rec.name,
-      config: rec.config,
-    }));
-    return c.json({
-      app: { key: appRec.name, title: String(appRec.config.title ?? '') },
-      pages,
-      endpoints,
-      crons,
-      modules,
-      models,
-    });
+
+    const seen = new Set<string>();
+    const queue = [...own.app.dependencies];
+    const dependencies: Array<Record<string, unknown>> = [];
+    while (queue.length > 0) {
+      const depKey = queue.shift() as string;
+      if (seen.has(depKey)) continue;
+      seen.add(depKey);
+      const dep = store.find('app', depKey);
+      if (!dep) continue;
+      const pack = await buildAppPackage(dep);
+      dependencies.push({
+        app: pack.app,
+        endpoints: pack.endpoints,
+        crons: pack.crons,
+        models: pack.models,
+      });
+      for (const next of pack.app.dependencies) {
+        if (!seen.has(next)) queue.push(next);
+      }
+    }
+
+    return c.json({ ...own, modules, dependencies });
   });
 
   // ---------- 预览渲染器数据与预览接口（仅后台预览使用） ----------
-  app.get('/__platform/preview/:appKey/__bootstrap', async (c) => {
+  app.get('/__platform/preview/:appKey/:frontendKey/__bootstrap', async (c) => {
     const appRec = getAppRecord(c.req.param('appKey'));
+    const frontendKey = c.req.param('frontendKey');
+    const frontendRec = store
+      .list('frontend')
+      .find((rec) => rec.appKey === appRec.name && rec.name === frontendKey);
+    if (!frontendRec) throw new PlatformError(404, `前端应用不存在: ${frontendKey}`);
     const pages = await Promise.all(
-      store.list('page').filter((rec) => rec.appKey === appRec.name).map(async (rec) => {
-        const compiled = await compileClientCode(`page:${rec.id}`, rec.code, rec.updatedAt);
-        return {
-          id: rec.id,
-          config: rec.config,
-          code: compiled.code,
-          ...(compiled.error ? { error: compiled.error } : {}),
-        };
-      }),
+      store
+        .list('page')
+        .filter((rec) => rec.appKey === appRec.name && rec.frontend === frontendKey)
+        .map(async (rec) => {
+          const compiled = await compileClientCode(`page:${rec.id}`, rec.code, rec.updatedAt);
+          return {
+            id: rec.id,
+            config: rec.config,
+            code: compiled.code,
+            ...(compiled.error ? { error: compiled.error } : {}),
+          };
+        }),
     );
     const modules = await Promise.all(
       store.list('module').map(async (rec) => {
@@ -247,22 +307,34 @@ export async function startRuntime(options: RuntimeOptions = {}) {
       }),
     );
     return c.json({
-      app: { name: appRec.name, title: String(appRec.config.title ?? '') },
+      app: {
+        name: appRec.name,
+        title: String(appRec.config?.title ?? ''),
+        dependencies: Array.isArray(appRec.config?.dependencies) ? appRec.config.dependencies : [],
+      },
+      frontend: { key: frontendRec.name, title: String(frontendRec.config?.title ?? '') },
       pages,
       modules,
     });
   });
 
-  app.all('/__platform/preview/:appKey/*', async (c) => {
-    const appRec = getAppRecord(c.req.param('appKey'));
+  // 预览接口调用：页面 fetch('http(s)://<targetApp>/...') 由客户端改写到这里；校验当前应用对目标应用的依赖
+  app.all('/__platform/preview/:appKey/__fetch/:targetAppKey/*', async (c) => {
+    const caller = getAppRecord(c.req.param('appKey'));
+    const targetKey = c.req.param('targetAppKey');
+    getAppRecord(targetKey);
+    const callerDeps = Array.isArray(caller.config?.dependencies) ? (caller.config.dependencies as string[]) : [];
+    if (targetKey !== caller.name && !callerDeps.includes(targetKey)) {
+      return c.json({ error: `应用 ${caller.name} 未依赖 ${targetKey}，无法访问` }, 403);
+    }
+
+    const match = c.req.path.match(/^\/__platform\/preview\/[^/]+\/__fetch\/[^/]+(\/.*)?$/);
+    const pathname = match && match[1] ? match[1] : '/';
     const method = c.req.method.toUpperCase();
     const url = new URL(c.req.url);
-    const prefix = `/__platform/preview/${appRec.name}/`;
-    const rest = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : '';
-    const pathname = `/${rest}`;
 
     for (const ep of store.list('endpoint')) {
-      if (ep.appKey !== appRec.name) continue;
+      if (ep.appKey !== targetKey) continue;
       const cfg = ep.config ?? {};
       if (String(cfg.method).toUpperCase() !== method) continue;
       const params = matchPath(String(cfg.path ?? ''), pathname);
@@ -282,11 +354,11 @@ export async function startRuntime(options: RuntimeOptions = {}) {
         query,
         body,
         headers: Object.fromEntries(c.req.raw.headers.entries()),
-        db: db.api(),
+        db: db.api(targetKey),
         log: (...args: unknown[]) => console.log(`[preview ${ep.name}]`, ...args),
       };
       try {
-        const result = await modules.createSession().invokeCode(ep.code, ctx, ep.name);
+        const result = await modules.createSession(targetKey).invokeCode(ep.code, ctx, ep.name);
         if (result === undefined) return c.body(null, 204);
         return c.body(JSON.stringify(toJsonSafe(result)), 200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -310,6 +382,7 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     const handler =
       typeof payload.handler === 'string' && payload.handler.trim() ? payload.handler.trim() : 'main';
     const extra = payload.ctx && typeof payload.ctx === 'object' ? payload.ctx : {};
+    const appKeyInput = typeof payload.appKey === 'string' ? payload.appKey.trim() : '';
     const ctx = {
       method: typeof extra.method === 'string' ? extra.method : 'TEST',
       path: typeof extra.path === 'string' ? extra.path : '/',
@@ -317,7 +390,7 @@ export async function startRuntime(options: RuntimeOptions = {}) {
       query: extra.query && typeof extra.query === 'object' ? extra.query : {},
       headers: extra.headers && typeof extra.headers === 'object' ? extra.headers : {},
       body: extra.body,
-      db: db.api(),
+      db: db.api(appKeyInput || (recordId ? store.get(recordId)?.appKey ?? '' : '')),
       log: (...args: unknown[]) => console.log(`[run ${recordId || `${moduleFile}#${handler}`}]`, ...args),
     };
     const startedAt = Date.now();
@@ -326,9 +399,14 @@ export async function startRuntime(options: RuntimeOptions = {}) {
       if (recordId) {
         const rec = store.get(recordId);
         if (!rec) throw new PlatformError(404, '记录不存在');
-        result = await modules.createSession().invokeCode(rec.code, ctx, rec.name);
+        result = await modules.createSession(rec.appKey).invokeCode(rec.code, ctx, rec.name);
       } else {
-        result = await callModule(moduleFile, handler, ctx);
+        let sessionAppKey: string | undefined;
+        if (appKeyInput) {
+          if (!store.find('app', appKeyInput)) throw new PlatformError(404, `应用不存在: ${appKeyInput}`);
+          sessionAppKey = appKeyInput;
+        }
+        result = await modules.createSession(sessionAppKey).invoke(moduleFile, handler, ctx);
       }
       return c.json({ ok: true, result: toJsonSafe(result), durationMs: Date.now() - startedAt });
     } catch (err) {
@@ -345,56 +423,60 @@ export async function startRuntime(options: RuntimeOptions = {}) {
   });
 
   // ---------- 数据库管理（后台） ----------
-  app.get('/__platform/db/:model/rows', (c) => {
+  app.get('/__platform/db/:appKey/:model/rows', (c) => {
+    const appKey = c.req.param('appKey');
     const model = c.req.param('model');
-    const record = store.find('model', model);
-    if (!record) throw new PlatformError(404, `数据模型不存在: ${model}`);
-    return c.json({ model: record, rows: db.rows(model) });
+    const record = store.list('model').find((rec) => rec.appKey === appKey && rec.name === model);
+    if (!record) throw new PlatformError(404, `数据模型不存在: ${appKey}/${model}`);
+    return c.json({ model: record, rows: db.rows(appKey, model) });
   });
 
-  app.post('/__platform/db/:model/rows', async (c) => {
+  app.post('/__platform/db/:appKey/:model/rows', async (c) => {
+    const appKey = c.req.param('appKey');
     const model = c.req.param('model');
     const payload = (await readBodyOptional(c)) as any;
     if (!payload || typeof payload !== 'object') throw new PlatformError(400, '请求体格式错误');
     if (typeof payload.id === 'string' && payload.id) {
-      return c.json({ row: db.update(model, payload.id, payload) });
+      return c.json({ row: db.update(appKey, model, payload.id, payload) });
     }
-    return c.json({ row: db.create(model, payload) });
+    return c.json({ row: db.create(appKey, model, payload) });
   });
 
-  app.delete('/__platform/db/:model/rows/:id', (c) => {
-    db.remove(c.req.param('model'), c.req.param('id'));
+  app.delete('/__platform/db/:appKey/:model/rows/:id', (c) => {
+    db.remove(c.req.param('appKey'), c.req.param('model'), c.req.param('id'));
     return c.json({ ok: true });
   });
 
-  // ---------- 共享数据库的数据 API（供外部运行时与预览调用，跨应用共享） ----------
-  app.get('/__data/:model', (c) => c.json({ rows: db.rows(c.req.param('model')) }));
+  // ---------- 共享数据库的数据 API（供外部运行时调用；按后端应用区分） ----------
+  app.get('/__data/:appKey/:model', (c) => c.json({ rows: db.rows(c.req.param('appKey'), c.req.param('model')) }));
 
-  app.get('/__data/:model/:id', (c) => {
-    const collection = db.collection(c.req.param('model'));
+  app.get('/__data/:appKey/:model/:id', (c) => {
+    const collection = db.collection(c.req.param('appKey'), c.req.param('model'));
     const row = collection.get(c.req.param('id'));
     if (!row) throw new PlatformError(404, '记录不存在');
     return c.json({ row });
   });
 
-  app.post('/__data/:model', async (c) => {
+  app.post('/__data/:appKey/:model', async (c) => {
     const payload = await readBodyOptional(c);
     if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
       throw new PlatformError(400, '请求体必须是 JSON 对象');
     }
-    return c.json({ row: db.create(c.req.param('model'), (payload as any) ?? {}) });
+    return c.json({ row: db.create(c.req.param('appKey'), c.req.param('model'), (payload as any) ?? {}) });
   });
 
-  app.patch('/__data/:model/:id', async (c) => {
+  app.patch('/__data/:appKey/:model/:id', async (c) => {
     const payload = await readBodyOptional(c);
     if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
       throw new PlatformError(400, '请求体必须是 JSON 对象');
     }
-    return c.json({ row: db.update(c.req.param('model'), c.req.param('id'), (payload as any) ?? {}) });
+    return c.json({
+      row: db.update(c.req.param('appKey'), c.req.param('model'), c.req.param('id'), (payload as any) ?? {}),
+    });
   });
 
-  app.delete('/__data/:model/:id', (c) => {
-    const removed = db.remove(c.req.param('model'), c.req.param('id'));
+  app.delete('/__data/:appKey/:model/:id', (c) => {
+    const removed = db.remove(c.req.param('appKey'), c.req.param('model'), c.req.param('id'));
     if (!removed) throw new PlatformError(404, '记录不存在');
     return c.json({ ok: true });
   });
@@ -416,7 +498,7 @@ export async function startRuntime(options: RuntimeOptions = {}) {
     const url = new URL(c.req.url);
     const pathname = url.pathname;
 
-    if (pathname === '/') return c.redirect('/admin/apps', 302);
+    if (pathname === '/') return c.redirect('/admin', 302);
 
     if (pathname === '/__platform' || pathname.startsWith('/__platform/')) {
       return c.json({ error: '接口不存在' }, 404);

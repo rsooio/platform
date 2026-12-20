@@ -5,8 +5,8 @@ import * as cron from 'node-cron';
 import { PlatformError } from './types.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
-export const RECORD_TYPES: RecordType[] = ['app', 'page', 'module', 'endpoint', 'cron', 'model'];
-export const APP_RECORD_TYPES: RecordType[] = ['page', 'endpoint', 'cron'];
+export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model'];
+export const APP_RECORD_TYPES: RecordType[] = ['frontend', 'page', 'endpoint', 'cron', 'model'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
@@ -89,6 +89,7 @@ export class Store {
     if (!RECORD_TYPES.includes(type)) fail(`未知数据类型: ${String(type)}`);
     const rawName = typeof input.name === 'string' ? input.name.trim() : '';
     const appKeyInput = typeof input.appKey === 'string' ? input.appKey.trim() : '';
+    const frontendInput = typeof input.frontend === 'string' ? input.frontend.trim() : '';
     let config = input.config ?? {};
     if (typeof config !== 'object' || config === null || Array.isArray(config)) fail('config 必须是 JSON 对象');
     config = structuredClone(config);
@@ -102,7 +103,7 @@ export class Store {
     const id = existing?.id ?? `${type}_${randomBytes(4).toString('hex')}`;
     const selfId = existing?.id ?? '';
 
-    const normalized = this.validateByType(type, rawName, config, code, selfId, appKeyInput, existing);
+    const normalized = this.validateByType(type, rawName, config, code, selfId, appKeyInput, frontendInput, existing);
 
     const record: PlatformRecord = {
       id,
@@ -111,16 +112,35 @@ export class Store {
       config: normalized.config,
       code: normalized.code,
       ...(normalized.appKey !== undefined ? { appKey: normalized.appKey } : {}),
+      ...(normalized.frontend !== undefined ? { frontend: normalized.frontend } : {}),
       createdAt: existing?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
     };
     this.records.set(id, record);
 
-    // 应用 appKey 修改时，同步其页面/接口/定时任务的归属
+    // 应用 appKey 修改时，同步资源归属与其他应用的依赖引用
     if (type === 'app' && existing && existing.name !== record.name) {
       for (const rec of this.records.values()) {
         if (rec.appKey === existing.name && APP_RECORD_TYPES.includes(rec.type)) {
           rec.appKey = record.name;
+        }
+        if (rec.type === 'app' && Array.isArray(rec.config?.dependencies)) {
+          const deps = rec.config.dependencies as string[];
+          if (deps.includes(existing.name)) {
+            rec.config = {
+              ...rec.config,
+              dependencies: deps.map((dep) => (dep === existing.name ? record.name : dep)),
+            };
+          }
+        }
+      }
+    }
+
+    // 前端应用改名时，同步其页面归属
+    if (type === 'frontend' && existing && existing.name !== record.name) {
+      for (const rec of this.records.values()) {
+        if (rec.type === 'page' && rec.appKey === existing.appKey && rec.frontend === existing.name) {
+          rec.frontend = record.name;
         }
       }
     }
@@ -135,11 +155,23 @@ export class Store {
     const rec = this.records.get(id);
     if (!rec) fail('记录不存在', 404);
     if (rec.type === 'app') fail('应用不可删除', 400);
+    if (rec.type === 'frontend') {
+      for (const other of [...this.records.values()]) {
+        if (other.type === 'page' && other.appKey === rec.appKey && other.frontend === rec.name) {
+          this.records.delete(other.id);
+        }
+      }
+    }
     this.records.delete(id);
     this.persist();
     const copy = structuredClone(rec);
     this.emit({ kind: 'remove', record: copy });
     return copy;
+  }
+
+  /** 仅用于启动时数据迁移（移除旧记录） */
+  forceRemove(id: string): void {
+    if (this.records.delete(id)) this.persist();
   }
 
   private findDuplicate(type: RecordType, name: string, selfId: string): PlatformRecord | undefined {
@@ -156,14 +188,43 @@ export class Store {
     code: string,
     selfId: string,
     appKeyInput: string,
+    frontendInput: string,
     existing: PlatformRecord | undefined,
-  ): { name: string; config: Record<string, any>; code: string; appKey?: string } {
+  ): { name: string; config: Record<string, any>; code: string; appKey?: string; frontend?: string } {
     if (type === 'app') {
       const name = rawName;
       if (!name) fail('appKey 不能为空');
       if (!APP_KEY_RE.test(name)) fail('appKey 只能包含字母、数字、下划线和短横线，且以字母或数字开头');
       if (this.findDuplicate('app', name, selfId)) fail(`应用标识已存在: ${name}`, 409);
-      return { name, config: { title: typeof config.title === 'string' ? config.title : '' }, code: '' };
+      const rawDeps = Array.isArray(config.dependencies) ? config.dependencies : [];
+      const dependencies: string[] = [];
+      for (const rawDep of rawDeps) {
+        const dep = String(rawDep || '').trim();
+        if (!dep) continue;
+        if (dep === name) fail('应用不能依赖自己');
+        if (dependencies.includes(dep)) fail(`依赖应用重复: ${dep}`);
+        if (!this.find('app', dep)) fail(`依赖的应用不存在: ${dep}`);
+        dependencies.push(dep);
+      }
+      const reaches = (from: string, target: string, seen: Set<string>): boolean => {
+        if (from === target) return true;
+        if (seen.has(from)) return false;
+        seen.add(from);
+        const fromApp = this.find('app', from);
+        const list = Array.isArray(fromApp?.config?.dependencies) ? fromApp!.config.dependencies : [];
+        return list.some((dep: string) => reaches(dep, target, seen));
+      };
+      for (const dep of dependencies) {
+        if (reaches(dep, name, new Set())) fail(`应用依赖不能成环: ${dep}`);
+      }
+      return {
+        name,
+        config: {
+          title: typeof config.title === 'string' ? config.title : '',
+          dependencies,
+        },
+        code: '',
+      };
     }
 
     if (type === 'module') {
@@ -185,13 +246,35 @@ export class Store {
       return { name, config: {}, code };
     }
 
+    // 以下类型归属应用：frontend / page / endpoint / cron / model
+    const appKey = appKeyInput || existing?.appKey || '';
+    if (!appKey) fail('缺少 appKey');
+    if (!this.find('app', appKey)) fail(`应用不存在: ${appKey}`, 404);
+
+    if (type === 'frontend') {
+      const name = rawName;
+      if (!name) fail('前端应用标识不能为空');
+      if (!APP_KEY_RE.test(name)) fail('前端应用标识只能包含字母、数字、下划线和短横线，且以字母或数字开头');
+      for (const rec of this.records.values()) {
+        if (rec.type === 'frontend' && rec.appKey === appKey && rec.id !== selfId && rec.name === name) {
+          fail(`该应用已存在同名前端应用: ${name}`, 409);
+        }
+      }
+      return {
+        name,
+        config: { title: typeof config.title === 'string' ? config.title : '' },
+        code: '',
+        appKey,
+      };
+    }
+
     if (type === 'model') {
       const name = rawName;
       if (!name) fail('模型名称不能为空');
       if (!MODEL_NAME_RE.test(name)) fail('模型名称只能包含字母、数字、下划线，且不能以数字开头');
       for (const rec of this.records.values()) {
-        if (rec.type === 'model' && rec.id !== selfId && rec.name === name) {
-          fail(`已存在同名数据模型: ${name}`, 409);
+        if (rec.type === 'model' && rec.appKey === appKey && rec.id !== selfId && rec.name === name) {
+          fail(`该应用已存在同名数据模型: ${name}`, 409);
         }
       }
       const rawFields = config.fields ?? [];
@@ -213,15 +296,16 @@ export class Store {
         if (raw.default !== undefined) field.default = raw.default;
         fields.push(field);
       }
-      return { name, config: { fields }, code: '' };
+      return { name, config: { fields }, code: '', appKey };
     }
 
-    // 以下类型归属应用：page / endpoint / cron
-    const appKey = appKeyInput || existing?.appKey || '';
-    if (!appKey) fail('缺少 appKey');
-    if (!this.find('app', appKey)) fail(`应用不存在: ${appKey}`, 404);
-
     if (type === 'page') {
+      const frontend = frontendInput || existing?.frontend || '';
+      if (!frontend) fail('页面必须属于某个前端应用');
+      const frontendRec = this.list('frontend').find(
+        (rec) => rec.appKey === appKey && rec.name === frontend,
+      );
+      if (!frontendRec) fail(`前端应用不存在: ${appKey}/${frontend}`, 404);
       const route = typeof config.route === 'string' ? config.route.trim() : '';
       if (!route.startsWith('/') || /\s/.test(route)) fail('页面 route 必须以 / 开头且不能包含空格');
       if (this.isReservedRoute(route)) fail(`route 使用了保留路径: ${route}`);
@@ -229,6 +313,7 @@ export class Store {
         if (
           rec.type === 'page' &&
           rec.appKey === appKey &&
+          rec.frontend === frontend &&
           rec.id !== selfId &&
           rec.config.route === route
         ) {
@@ -240,6 +325,7 @@ export class Store {
         config: { route, title: typeof config.title === 'string' ? config.title : '' },
         code,
         appKey,
+        frontend,
       };
     }
 

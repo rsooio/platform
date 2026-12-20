@@ -11,7 +11,7 @@ import { Modal, btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outpu
 type RecordsType = Exclude<CodeType, 'module'>;
 
 function toDraft(rec: PlatformRecord): RecordDraft {
-  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code, appKey: rec.appKey };
+  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code, appKey: rec.appKey, frontend: rec.frontend };
 }
 
 function snapshotOf(draft: RecordDraft): string {
@@ -132,6 +132,7 @@ function MetaModal({ title, submitLabel, fields, initial, onClose, onSubmit, not
 interface RecordsViewProps {
   type: RecordsType;
   appKey: string;
+  frontendKey?: string;
   records: PlatformRecord[];
   reload: () => Promise<void>;
   notify: (message: string, kind?: 'ok' | 'error') => void;
@@ -139,15 +140,20 @@ interface RecordsViewProps {
   onSelect: (id: string | null) => void;
 }
 
-export function RecordsView({ type, appKey, records, reload, notify, selectedId, onSelect }: RecordsViewProps) {
+export function RecordsView({ type, appKey, frontendKey, records, reload, notify, selectedId, onSelect }: RecordsViewProps) {
   const config = CODE_TYPE_CONFIG[type];
   const Icon = config.icon;
   const items = useMemo(
     () =>
       records
-        .filter((rec) => rec.type === type && rec.appKey === appKey)
+        .filter(
+          (rec) =>
+            rec.type === type &&
+            rec.appKey === appKey &&
+            (type !== 'page' || rec.frontend === frontendKey),
+        )
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [records, type, appKey],
+    [records, type, appKey, frontendKey],
   );
 
   const selectedRecord = selectedId ? (items.find((rec) => rec.id === selectedId) ?? null) : null;
@@ -226,7 +232,13 @@ export function RecordsView({ type, appKey, records, reload, notify, selectedId,
   };
 
   const createRecord = async (values: Record<string, any>) => {
-    const rec = await dataApi.save({ type, config: values, code: config.defaultCode(), appKey });
+    const rec = await dataApi.save({
+      type,
+      config: values,
+      code: config.defaultCode(),
+      appKey,
+      ...(type === 'page' ? { frontend: frontendKey } : {}),
+    });
     await reload();
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) {
       notify('已创建');
@@ -244,6 +256,7 @@ export function RecordsView({ type, appKey, records, reload, notify, selectedId,
       config: values,
       code: draft.code,
       appKey: draft.appKey ?? appKey,
+      ...(type === 'page' ? { frontend: draft.frontend ?? frontendKey } : {}),
     });
     await reload();
     const next = toDraft(rec);
@@ -261,6 +274,7 @@ export function RecordsView({ type, appKey, records, reload, notify, selectedId,
         config: draft.config,
         code: draft.code,
         appKey: draft.appKey ?? appKey,
+        ...(type === 'page' ? { frontend: draft.frontend ?? frontendKey } : {}),
       };
       if (draft.id) payload.id = draft.id;
       const rec = await dataApi.save(payload);
@@ -310,7 +324,9 @@ export function RecordsView({ type, appKey, records, reload, notify, selectedId,
     if (!draft) return;
     const saved = await save(true);
     if (!saved) return;
-    setPreviewUrl(`/__preview/${encodeURIComponent(appKey)}${saved.config.route}`);
+    setPreviewUrl(
+      `/__preview/${encodeURIComponent(appKey)}/${encodeURIComponent(frontendKey ?? '')}${saved.config.route}`,
+    );
   };
 
   const runEndpoint = async () => {

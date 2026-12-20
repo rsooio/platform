@@ -86,10 +86,10 @@ export class CronRunner {
         params: {},
         query: {},
         headers: {},
-        db: this.db.api(),
+        db: this.db.api(rec.appKey || ''),
         log: (...args: unknown[]) => console.log(`[cron:${rec.name}]`, ...args),
       };
-      const value = await this.modules.createSession().invokeCode(rec.code, ctx, rec.name);
+      const value = await this.modules.createSession(rec.appKey).invokeCode(rec.code, ctx, rec.name);
       state.lastRun = new Date().toISOString();
       state.lastResult = toJsonSafe(value);
       state.lastError = undefined;

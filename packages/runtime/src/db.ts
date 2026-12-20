@@ -37,8 +37,9 @@ export interface DbApi {
   models(): string[];
 }
 
+/** 共享数据库：模型与数据行归属各个后端应用（appKey -> model -> rows） */
 export class Db {
-  private tables: Record<string, Row[]> = {};
+  private tables: Record<string, Record<string, Row[]>> = {};
   private file: string;
   private store: Store;
 
@@ -52,8 +53,18 @@ export class Db {
     if (!fs.existsSync(this.file)) return;
     try {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (data && typeof data.tables === 'object' && data.tables !== null) {
-        this.tables = data.tables;
+      const raw = data && typeof data.tables === 'object' && data.tables !== null ? data.tables : {};
+      for (const [key, value] of Object.entries(raw)) {
+        if (Array.isArray(value)) {
+          // 旧格式（平台级表）迁移：按模型记录归属到对应后端应用
+          const modelRec = this.store.list('model').find((rec) => rec.name === key);
+          const appKey = modelRec?.appKey ?? this.store.list('app')[0]?.name;
+          if (!appKey) continue;
+          if (!this.tables[appKey]) this.tables[appKey] = {};
+          this.tables[appKey][key] = value as Row[];
+        } else if (value && typeof value === 'object') {
+          this.tables[key] = value as Record<string, Row[]>;
+        }
       }
     } catch (err) {
       console.warn(`[db] 数据库文件解析失败 (${this.file}), 已忽略: ${errorMessage(err)}`);
@@ -67,32 +78,32 @@ export class Db {
     fs.renameSync(tmp, this.file);
   }
 
-  private definition(name: string): { record: PlatformRecord; fields: ModelField[] } {
-    const record = this.store.find('model', name);
-    if (!record) throw new PlatformError(404, `数据模型不存在: ${name}`);
+  private definition(appKey: string, name: string): { record: PlatformRecord; fields: ModelField[] } {
+    const record = this.store.list('model').find((rec) => rec.appKey === appKey && rec.name === name);
+    if (!record) throw new PlatformError(404, `数据模型不存在: ${appKey}/${name}`);
     return { record, fields: Array.isArray(record.config.fields) ? (record.config.fields as ModelField[]) : [] };
   }
 
-  hasTable(name: string): boolean {
-    return Object.prototype.hasOwnProperty.call(this.tables, name);
+  hasModel(appKey: string, name: string): boolean {
+    return this.store.list('model').some((rec) => rec.appKey === appKey && rec.name === name);
   }
 
-  hasModel(name: string): boolean {
-    return !!this.store.find('model', name);
+  hasTable(appKey: string, name: string): boolean {
+    return !!this.tables[appKey] && Object.prototype.hasOwnProperty.call(this.tables[appKey], name);
   }
 
-  rows(model: string): Row[] {
-    this.definition(model);
-    return structuredClone(this.tables[model] ?? []);
+  rows(appKey: string, model: string): Row[] {
+    this.definition(appKey, model);
+    return structuredClone(this.tables[appKey]?.[model] ?? []);
   }
 
-  count(model: string): number {
-    this.definition(model);
-    return (this.tables[model] ?? []).length;
+  count(appKey: string, model: string): number {
+    this.definition(appKey, model);
+    return (this.tables[appKey]?.[model] ?? []).length;
   }
 
-  create(model: string, input: Record<string, any>): Row {
-    const { fields } = this.definition(model);
+  create(appKey: string, model: string, input: Record<string, any>): Row {
+    const { fields } = this.definition(appKey, model);
     const now = Date.now();
     const row: Row = {
       id: randomBytes(6).toString('hex'),
@@ -100,63 +111,69 @@ export class Db {
       updatedAt: now,
     };
     Object.assign(row, this.pickFields(fields, input, false));
-    const table = this.tables[model] ?? [];
+    if (!this.tables[appKey]) this.tables[appKey] = {};
+    const table = this.tables[appKey][model] ?? [];
     table.push(row);
-    this.tables[model] = table;
+    this.tables[appKey][model] = table;
     this.persist();
     return structuredClone(row);
   }
 
-  update(model: string, id: string, patch: Record<string, any>): Row {
-    const { fields } = this.definition(model);
-    const table = this.tables[model] ?? [];
+  update(appKey: string, model: string, id: string, patch: Record<string, any>): Row {
+    const { fields } = this.definition(appKey, model);
+    if (!this.tables[appKey]) throw new PlatformError(404, '记录不存在');
+    const table = this.tables[appKey][model] ?? [];
     const index = table.findIndex((row) => row.id === id);
     if (index < 0) throw new PlatformError(404, '记录不存在');
     const values = this.pickFields(fields, patch, true);
     const next: Row = { ...table[index], ...values, updatedAt: Date.now() };
     table[index] = next;
-    this.tables[model] = table;
+    this.tables[appKey][model] = table;
     this.persist();
     return structuredClone(next);
   }
 
-  remove(model: string, id: string): boolean {
-    this.definition(model);
-    const table = this.tables[model] ?? [];
+  remove(appKey: string, model: string, id: string): boolean {
+    this.definition(appKey, model);
+    const table = this.tables[appKey]?.[model] ?? [];
     const next = table.filter((row) => row.id !== id);
     const removed = next.length !== table.length;
     if (removed) {
-      this.tables[model] = next;
+      this.tables[appKey][model] = next;
       this.persist();
     }
     return removed;
   }
 
-  drop(model: string): void {
-    if (!this.hasTable(model)) return;
-    delete this.tables[model];
+  drop(appKey: string, model: string): void {
+    if (!this.tables[appKey] || !this.hasTable(appKey, model)) return;
+    delete this.tables[appKey][model];
     this.persist();
   }
 
-  api(): DbApi {
+  api(appKey: string): DbApi {
     return {
-      model: (name: string) => this.collection(name),
-      models: () => this.store.list('model').map((rec) => rec.name),
+      model: (name: string) => this.collection(appKey, name),
+      models: () =>
+        this.store
+          .list('model')
+          .filter((rec) => rec.appKey === appKey)
+          .map((rec) => rec.name),
     };
   }
 
-  collection(name: string): Collection {
-    this.definition(name);
+  collection(appKey: string, name: string): Collection {
+    this.definition(appKey, name);
     return {
-      list: () => this.rows(name),
+      list: () => this.rows(appKey, name),
       get: (id: string) => {
-        const row = (this.tables[name] ?? []).find((item) => item.id === id);
+        const row = (this.tables[appKey]?.[name] ?? []).find((item) => item.id === id);
         return row ? structuredClone(row) : null;
       },
-      create: (input) => this.create(name, input),
-      update: (id, patch) => this.update(name, id, patch),
-      remove: (id) => this.remove(name, id),
-      count: () => (this.tables[name] ?? []).length,
+      create: (input) => this.create(appKey, name, input),
+      update: (id, patch) => this.update(appKey, name, id, patch),
+      remove: (id) => this.remove(appKey, name, id),
+      count: () => (this.tables[appKey]?.[name] ?? []).length,
     };
   }
 
@@ -174,7 +191,7 @@ export class Db {
 
     for (const field of fields) {
       const label = field.label || field.name;
-      let value = source[field.name];
+      const value = source[field.name];
       if (value === undefined) {
         if (partial) continue;
         if (field.default !== undefined) {
