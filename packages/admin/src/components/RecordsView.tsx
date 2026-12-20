@@ -384,14 +384,14 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {!draft ? (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
             未选择{config.label}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-4xl p-5">
-            <div className="mb-4 flex items-start justify-between gap-3">
+          <>
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex items-center gap-2 text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-600">
@@ -433,16 +433,18 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
               </div>
             </div>
 
-            <CodeEditor
-              value={draft.code}
-              onChange={(code) => setDraft({ ...draft, code })}
-              language="javascript"
-              path={`record-${type}-${draft.id ?? 'new'}.${type === 'page' ? 'jsx' : 'js'}`}
-              className="h-[52vh] min-h-[300px] overflow-hidden rounded-lg border border-slate-200"
-            />
+            <div className="min-h-0 flex-1">
+              <CodeEditor
+                value={draft.code}
+                onChange={(code) => setDraft({ ...draft, code })}
+                language="javascript"
+                path={`record-${type}-${draft.id ?? 'new'}.${type === 'page' ? 'jsx' : 'js'}`}
+                className="h-full"
+              />
+            </div>
 
             {type === 'endpoint' ? (
-              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="border-t border-slate-200 bg-white px-4 py-3">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-sm font-medium text-slate-700">测试</span>
                   <div className="flex shrink-0 gap-2">
@@ -459,7 +461,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                   </div>
                 </div>
                 <textarea
-                  className="h-32 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-5 text-slate-800 outline-none focus:border-blue-500"
+                  className="h-24 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs leading-5 text-slate-800 outline-none focus:border-blue-500"
                   value={runCtxText}
                   spellCheck={false}
                   onChange={(e) => setRunCtxText(e.target.value)}
@@ -469,7 +471,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
             ) : null}
 
             {type === 'cron' ? (
-              <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="border-t border-slate-200 bg-white px-4 py-3">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-sm font-medium text-slate-700">状态</span>
                   <button type="button" className={btnPrimary} onClick={() => void runCronNow()}>
@@ -511,7 +513,7 @@ export function RecordsView({ type, records, reload, notify }: RecordsViewProps)
                 {output ? <pre className={outputCls}>{output}</pre> : null}
               </div>
             ) : null}
-          </div>
+          </>
         )}
       </div>
 

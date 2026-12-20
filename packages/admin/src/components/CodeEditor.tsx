@@ -11,7 +11,7 @@ interface CodeEditorProps {
 
 export function CodeEditor({ value, onChange, language = 'javascript', path, className }: CodeEditorProps) {
   return (
-    <div className={className ?? 'h-80 overflow-hidden rounded-lg border border-slate-200'}>
+    <div className={className ?? 'h-full'}>
       <Editor
         value={value}
         onChange={(next) => onChange(next ?? '')}

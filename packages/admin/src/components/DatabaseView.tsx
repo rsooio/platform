@@ -456,79 +456,82 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
         </div>
       </div>
 
-      <div className="min-w-0 flex-1 overflow-y-auto bg-slate-50">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-50">
         {!selectedModel ? (
           <div className="flex h-full items-center justify-center text-sm text-slate-400">
             未选择模型
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-6xl p-6">
-            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-              <h1 className="flex items-center gap-2 font-mono text-xl font-semibold text-slate-900">
-                <Database size={18} className="text-slate-400" />
-                {selectedModel.name}
-              </h1>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={btn}
-                  onClick={() => void loadRows(selectedModel.name)}
-                >
-                  <RefreshCw size={14} /> 刷新数据
-                </button>
-                <button type="button" className={btnDanger} onClick={() => void removeModel()}>
-                  <Trash2 size={14} /> 删除模型
-                </button>
+          <>
+            <div className="border-b border-slate-200 px-6 pt-5">
+              <div className="mx-auto w-full max-w-6xl">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                  <h1 className="flex items-center gap-2 font-mono text-xl font-semibold text-slate-900">
+                    <Database size={18} className="text-slate-400" />
+                    {selectedModel.name}
+                  </h1>
+                  <div className="flex items-center gap-2">
+                    <button type="button" className={btn} onClick={() => void loadRows(selectedModel.name)}>
+                      <RefreshCw size={14} /> 刷新数据
+                    </button>
+                    <button type="button" className={btnDanger} onClick={() => void removeModel()}>
+                      <Trash2 size={14} /> 删除模型
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    className={cx(
+                      'border-b-2 px-4 py-2 text-sm font-medium transition',
+                      tab === 'data'
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800',
+                    )}
+                    onClick={() => setTab('data')}
+                  >
+                    数据
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(
+                      'border-b-2 px-4 py-2 text-sm font-medium transition',
+                      tab === 'schema'
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800',
+                    )}
+                    onClick={() => setTab('schema')}
+                  >
+                    模型定义
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="mb-5 flex gap-1 border-b border-slate-200">
-              <button
-                type="button"
-                className={cx(
-                  'border-b-2 px-4 py-2 text-sm font-medium transition',
-                  tab === 'data'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800',
-                )}
-                onClick={() => setTab('data')}
-              >
-                数据
-              </button>
-              <button
-                type="button"
-                className={cx(
-                  'border-b-2 px-4 py-2 text-sm font-medium transition',
-                  tab === 'schema'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800',
-                )}
-                onClick={() => setTab('schema')}
-              >
-                模型定义
-              </button>
-            </div>
-
             {tab === 'schema' ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <p className="mb-2 font-mono text-xs text-slate-500">
+              <div className="flex min-h-0 flex-1 flex-col bg-white">
+                <div className="border-b border-slate-200 px-4 py-2 font-mono text-xs text-slate-500">
                   type: string | text | number | boolean | date | json
-                </p>
-                <CodeEditor
-                  value={schemaText}
-                  onChange={setSchemaText}
-                  language="json"
-                  path={`model-${selectedModel.id}.json`}
-                  className="h-[46vh] min-h-[300px] overflow-hidden rounded-lg border border-slate-200"
-                />
-                <div className="mt-3 flex justify-end">
+                </div>
+                <div className="min-h-0 flex-1">
+                  <CodeEditor
+                    value={schemaText}
+                    onChange={setSchemaText}
+                    language="json"
+                    path={`model-${selectedModel.id}.json`}
+                    className="h-full"
+                  />
+                </div>
+                <div className="flex justify-end border-t border-slate-200 px-4 py-3">
                   <button type="button" className={btnPrimary} onClick={() => void saveSchema()}>
                     <Save size={14} /> 保存模型定义
                   </button>
                 </div>
               </div>
             ) : (
-              <>
+              <div className="min-h-0 flex-1 overflow-y-auto p-6">
+                <div className="mx-auto w-full max-w-6xl">
                 <div className="mb-4 grid grid-cols-3 gap-3">
                   <StatCard label="记录数" value={rows.length} />
                   <StatCard label="字段数" value={fields.length} />
@@ -644,9 +647,10 @@ export function DatabaseView({ records, reload, notify }: DatabaseViewProps) {
                     </table>
                   </div>
                 </div>
-              </>
+                </div>
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
 

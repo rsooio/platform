@@ -329,7 +329,7 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col bg-slate-50">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {!draft ? (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">未选择文件</div>
         ) : (
@@ -363,18 +363,18 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 p-4">
+            <div className="min-h-0 flex-1">
               <CodeEditor
                 value={draft.code}
                 onChange={(code) => setDraft({ ...draft, code })}
                 language="javascript"
                 path={`file-${draft.id ?? 'new'}.${editorExt}`}
-                className="h-full min-h-[240px] overflow-hidden rounded-lg border border-slate-200"
+                className="h-full"
               />
             </div>
 
             {canRun ? (
-              <div className="border-t border-slate-200 bg-white p-4">
+              <div className="border-t border-slate-200 bg-white px-4 py-3">
                 <div className="flex items-end gap-3">
                   <label className="flex w-36 shrink-0 flex-col gap-1 text-xs text-slate-500">
                     函数
