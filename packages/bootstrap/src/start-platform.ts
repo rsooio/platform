@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { NetworkRuntime } from './runtime.ts';
+import { NetworkRuntime } from '../../runtime/src/runtime.ts';
 
 interface CodeObject {
   name: string;
@@ -8,7 +8,7 @@ interface CodeObject {
 }
 
 interface Manifest {
-  apps: Record<string, { bootstrap?: string }>;
+  apps: Record<string, { bootstraps?: Record<string, string> }>;
 }
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
@@ -31,12 +31,14 @@ if (!fs.existsSync(pointerFile)) {
 
 const pointer = JSON.parse(fs.readFileSync(pointerFile, 'utf8')) as { appKey?: string; root: string };
 const appKey = process.env.BOOTSTRAP_APP || pointer.appKey || 'platform';
+const bootstrapName = process.env.BOOTSTRAP_NAME || 'platform';
 const manifest = readRawObject(pointer.root) as Manifest;
 const app = manifest.apps?.[appKey];
-if (!app?.bootstrap) {
-  throw new Error(`应用 ${appKey} 没有 bootstrap`);
+const bootstrapHash = app?.bootstraps?.[bootstrapName];
+if (!bootstrapHash) {
+  throw new Error(`应用 ${appKey} 没有 bootstrap ${bootstrapName}`);
 }
-const bootstrapObject = readCodeObject(app.bootstrap);
+const bootstrapObject = readCodeObject(bootstrapHash);
 
 const runtime = new NetworkRuntime({
   env: ['node', 'import', 'development'],
@@ -48,17 +50,17 @@ const runtime = new NetworkRuntime({
 });
 
 const bootstrapExports = await runtime.evaluate(bootstrapObject.code, {
-  identifier: `self://apps/${appKey}/bootstrap.js`,
+  identifier: `self://${appKey}/${bootstrapName}.js`,
 });
 const start = bootstrapExports.default ?? bootstrapExports.start;
 if (typeof start !== 'function') {
-  throw new Error(`应用 ${appKey} 的 bootstrap 未导出默认启动函数`);
+  throw new Error(`应用 ${appKey} 的 bootstrap ${bootstrapName} 未导出默认启动函数`);
 }
 
 const handle = (await start({ appKey, root: pointer.root, dataDir })) as
   | { host?: string; port?: number; close?: () => void }
   | undefined;
-console.log(`应用 ${appKey} 已由 runtime 启动（快照 ${pointer.root.slice(0, 12)}）`);
+console.log(`应用 ${appKey} 的 bootstrap ${bootstrapName} 已由 runtime 启动（快照 ${pointer.root.slice(0, 12)}）`);
 if (handle?.host && handle?.port) {
   console.log(`  http://${handle.host}:${handle.port}`);
 }

@@ -227,18 +227,22 @@ export class Store {
       for (const dep of dependencies) {
         if (reaches(dep, name, new Set())) fail(`应用依赖不能成环: ${dep}`);
       }
-      const bootstrap =
-        typeof config.bootstrap === 'string'
-          ? config.bootstrap.trim()
-          : typeof existing?.config?.bootstrap === 'string'
-            ? existing.config.bootstrap
-            : '';
+      const rawBootstraps =
+        config.bootstraps && typeof config.bootstraps === 'object' && !Array.isArray(config.bootstraps)
+          ? config.bootstraps
+          : existing?.config?.bootstraps && typeof existing.config.bootstraps === 'object'
+            ? existing.config.bootstraps
+            : {};
+      const bootstraps: Record<string, string> = {};
+      for (const [name, value] of Object.entries(rawBootstraps as Record<string, unknown>)) {
+        if (typeof value === 'string' && value.trim()) bootstraps[name] = value.trim();
+      }
       return {
         name,
         config: {
           title: typeof config.title === 'string' ? config.title : '',
           dependencies,
-          ...(bootstrap ? { bootstrap } : {}),
+          ...(Object.keys(bootstraps).length ? { bootstraps } : {}),
         },
         code: '',
       };

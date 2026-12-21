@@ -26,7 +26,9 @@ if (fs.existsSync(storeFile)) {
   try {
     const data = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
     const records = Array.isArray(data?.records) ? data.records : [];
-    const cleaned = records.filter((rec: any) => rec?.type !== 'platform');
+    const cleaned = records.filter(
+      (rec: any) => rec?.type !== 'platform' && !(rec?.type === 'app' && rec?.name === 'runtime'),
+    );
     if (cleaned.length !== records.length) {
       fs.writeFileSync(storeFile, JSON.stringify({ records: cleaned }, null, 2));
     }
@@ -38,32 +40,33 @@ if (fs.existsSync(storeFile)) {
 const seedFiles = new Map<string, string>();
 walk(path.join(seedRoot, 'server'), 'server', seedFiles);
 walk(path.join(seedRoot, 'admin'), 'admin', seedFiles);
-walk(path.join(seedRoot, 'runtime'), 'runtime', seedFiles);
 
 fs.mkdirSync(dataDir, { recursive: true });
 const store = new Store(storeFile);
 
-for (const [appName, title, bootstrap] of [
-  ['platform', 'Platform', 'platform/server/entry.ts'],
-  ['runtime', '后端运行时', 'runtime/server/main.ts'],
-] as const) {
-  const existingApp = store.find('app', appName);
-  if (!existingApp) {
-    store.save({
-      type: 'app',
-      name: appName,
-      config: { title, dependencies: [], bootstrap },
-      code: '',
-    });
-  } else if (!existingApp.config?.bootstrap) {
-    store.save({
-      id: existingApp.id,
-      type: 'app',
-      name: existingApp.name,
-      config: { ...existingApp.config, bootstrap },
-      code: existingApp.code,
-    });
-  }
+const platformBootstraps = {
+  platform: 'platform/server/entry.ts',
+  runtime: 'platform/server/runtime/main.ts',
+};
+const platformApp = store.find('app', 'platform');
+if (!platformApp) {
+  store.save({
+    type: 'app',
+    name: 'platform',
+    config: { title: 'Platform', dependencies: [], bootstraps: platformBootstraps },
+    code: '',
+  });
+} else if (!platformApp.config?.bootstraps) {
+  const nextConfig = { ...platformApp.config };
+  delete nextConfig.bootstrap;
+  nextConfig.bootstraps = platformBootstraps;
+  store.save({
+    id: platformApp.id,
+    type: 'app',
+    name: platformApp.name,
+    config: nextConfig,
+    code: platformApp.code,
+  });
 }
 const adminBootstrapFile = path.join(seedRoot, 'admin-bootstrap.tsx');
 const adminBootstrap = fs.readFileSync(adminBootstrapFile, 'utf8');
@@ -80,7 +83,7 @@ if (!store.list('frontend').some((rec) => rec.appKey === 'platform' && rec.name 
 
 const existingModules = new Set(store.list('module').map((rec) => rec.name));
 for (const [rel, code] of seedFiles) {
-  const name = rel.startsWith('runtime/') ? rel : `platform/${rel}`;
+  const name = `platform/${rel}`;
   if (existingModules.has(name)) continue;
   store.save({ type: 'module', name, config: {}, code });
 }

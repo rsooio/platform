@@ -12,13 +12,13 @@
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "platform/*": ["./packages/runtime/seed-src/*"]
+      "platform/*": ["./packages/bootstrap/seed-src/*"]
     }
   },
   "include": [
     "packages/runtime/src/**/*.ts",
-    "packages/runtime/seed-src/server/**/*.ts",
-    "packages/runtime/seed-src/endpoints/**/*.ts",
-    "packages/runtime/seed-src/runtime/server/**/*.ts"
+    "packages/bootstrap/src/**/*.ts",
+    "packages/bootstrap/seed-src/server/**/*.ts",
+    "packages/bootstrap/seed-src/endpoints/**/*.ts"
   ]
 }

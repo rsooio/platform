@@ -51,7 +51,7 @@ export interface ManifestApp {
   key: string;
   title: string;
   dependencies: string[];
-  bootstrap?: string;
+  bootstraps?: Record<string, string>;
   frontends: ManifestFrontend[];
   endpoints: ManifestEndpoint[];
   crons: ManifestCron[];
@@ -333,19 +333,24 @@ export class SnapshotService {
 
     const moduleSources: Record<string, string> = {};
     for (const rec of this.store.list('module')) moduleSources[rec.name] = rec.code;
-    const appBootstrapHashes: Record<string, string> = {};
+    const appBootstrapHashes: Record<string, Record<string, string>> = {};
     for (const appRec of this.store.list('app')) {
-      const bootstrap = typeof appRec.config?.bootstrap === 'string' ? appRec.config.bootstrap.trim() : '';
-      if (!bootstrap) continue;
-      try {
-        const code = compileAppBootstrap(moduleSources, bootstrap);
-        appBootstrapHashes[appRec.name] = this.putObject({ name: `bootstrap:${appRec.name}`, code });
-      } catch (err: any) {
-        throw new PlatformError(
-          500,
-          `应用 ${appRec.name} 的 bootstrap 编译失败: ${err?.message || String(err)}`,
-        );
+      const bootstraps = appRec.config?.bootstraps;
+      if (!bootstraps || typeof bootstraps !== 'object' || Array.isArray(bootstraps)) continue;
+      const hashes: Record<string, string> = {};
+      for (const [name, entry] of Object.entries(bootstraps)) {
+        if (typeof entry !== 'string' || !entry.trim()) continue;
+        try {
+          const code = compileAppBootstrap(moduleSources, entry.trim());
+          hashes[name] = this.putObject({ name: `bootstrap:${appRec.name}:${name}`, code });
+        } catch (err: any) {
+          throw new PlatformError(
+            500,
+            `应用 ${appRec.name} 的 bootstrap ${name} 编译失败: ${err?.message || String(err)}`,
+          );
+        }
       }
+      if (Object.keys(hashes).length > 0) appBootstrapHashes[appRec.name] = hashes;
     }
 
     const scriptRecords = this.store.list('script');
@@ -439,7 +444,7 @@ export class SnapshotService {
         dependencies: Array.isArray(appRec.config?.dependencies)
           ? (appRec.config.dependencies as string[])
           : [],
-        ...(appBootstrapHashes[appKey] ? { bootstrap: appBootstrapHashes[appKey] } : {}),
+        ...(appBootstrapHashes[appKey] ? { bootstraps: appBootstrapHashes[appKey] } : {}),
         frontends,
         endpoints,
         crons,
@@ -527,7 +532,7 @@ export class SnapshotService {
     const m = manifest as Manifest;
     const pending = new Set<string>();
     for (const app of Object.values(m.apps)) {
-      if (app.bootstrap) pending.add(app.bootstrap);
+      for (const hashValue of Object.values(app.bootstraps ?? {})) pending.add(hashValue);
       pending.add(app.scripts.flag);
       pending.add(app.scripts.endpointBootstrap);
       pending.add(app.scripts.cronBootstrap);

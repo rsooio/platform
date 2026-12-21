@@ -5,14 +5,11 @@
     "lib": ["ESNext"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
-
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -20,9 +17,8 @@
     "noImplicitOverride": true,
     "exactOptionalPropertyTypes": true,
     "forceConsistentCasingInFileNames": true,
-
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src", "seed-src/server"]
+  "include": ["src"]
 }

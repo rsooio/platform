@@ -6,10 +6,10 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @platform/client && npm run build -w @platform/runtime",
-    "start": "node --experimental-vm-modules packages/runtime/src/main.ts",
-    "start:runtime": "BOOTSTRAP_APP=runtime node --experimental-vm-modules packages/runtime/src/main.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @platform/client && npm run typecheck -w @platform/runtime"
+    "build": "npm run build -w @platform/client && npm run build -w @platform/bootstrap",
+    "start": "node --experimental-vm-modules packages/bootstrap/src/start-platform.ts",
+    "start:runtime": "node --experimental-vm-modules packages/bootstrap/src/start-runtime.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @platform/client && npm run typecheck -w @platform/bootstrap"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

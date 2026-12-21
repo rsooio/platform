@@ -1,6 +1,6 @@
 # Platform
 
-配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。平台自身由 `packages/runtime` 通用运行时自举：冷启动只读 `data/` 中的平台代码快照，源码保存在平台自己的代码记录中；管理后台不再预构建，由平台动态下发 ESM，通过 import map 从 CDN 加载前端依赖。前端预览仍是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
+配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。`packages/runtime` 是纯代码运行器；`packages/bootstrap` 负责 seed 与冷启动，把平台自身加载起来；管理后台不再预构建，由平台动态下发 ESM，通过 import map 从 CDN 加载前端依赖。前端预览仍是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
 
 ## 快速开始
 
@@ -9,29 +9,30 @@
 ```bash
 npm install
 npm run build            # 构建前端预览静态包 + 生成平台自身初始代码快照
-npm start                # runtime 加载 platform 应用的 bootstrap，默认 http://127.0.0.1:3000
+npm start                # bootstrap 冷启动加载 platform 应用，默认 http://127.0.0.1:3000
 ```
 
 前端静态包和动态管理后台由平台直接托管，不需要前端运行时。接口调用与后台调试运行需要一个后端运行时：
 
 ```bash
-PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 用 runtime 加载 runtime 应用 bootstrap，后端运行时 :4100
+PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 从平台加载 runtime bootstrap，后端运行时 :4100
 ```
 
 打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库、共享代码，以及接口 / 定时任务 / 前端各自的 bootstrap。配置与快照对象存在 `data/`。
 
 后端运行时环境变量：`PLATFORM_URL`、`APP_KEY`、`HOST`、`PORT`、`PUBLIC_URL`（可选）、`RUNTIME_ID`（可选）。
 
-## 平台自举
+## 运行时与 bootstrap
 
-- `packages/runtime` 是基础运行时包：提供 `NetworkRuntime`（基于 `vm.SourceTextModule` 与 `@jspm/generator`，支持 `import 'npm:xxx@x.y.z'` 从网络加载 npm ESM 模块，同时桥接 Node 内置模块与少量宿主模块）和通用 app 启动器。
-- 平台本身也是应用：`data/store.json` 中有普通的 app 记录 `platform`，它有自己的 endpoint 记录（`/__platform/*`、`/__data/*` 等控制与数据接口）、frontend 记录 `admin` 和 14 个 page 记录（后台各路由页面）。平台服务端 / 管理后台源码是普通的共享 `module` 记录（路径前缀 `platform/`）。没有专门的 platform 记录类型或单独的平台清单。
-- 平台服务端的控制接口不再硬编码路由：平台 server 在请求进入时按当前工作快照中 `platform` 应用的 endpoints 记录匹配并执行处理函数，向处理函数注入 `store / db / snapshots / hub / broadcastEvents / port` 等特权上下文。后台接口页可以像编辑普通应用一样编辑这些接口。
-- 平台的快照构建逻辑（`packages/runtime/seed-src/server/snapshot.ts`）属于平台源码本身：它按各应用 `config.bootstrap` 把共享模块编译成应用级 bootstrap 对象，把页面 / 前端 bootstrap 编译进同一套 `data/objects/` 快照清单。保存任意记录触发重建后会更新 `data/bootstrap.json`（`{ appKey, root }`）。
-- 每个应用可以通过 `app.config.bootstrap` 指定一个共享模块作为应用级 bootstrap；平台的 SnapshotService 会把它编译成 `manifest.apps[appKey].bootstrap` 的 ESM 对象。应用启动的本质就是运行这个 bootstrap。
-- 冷启动入口 `packages/runtime/src/main.ts` 是通用 app 启动器：读取 `data/bootstrap.json` 中的 appKey 与根 hash，取 `manifest.apps[appKey].bootstrap` 对应的 ESM 对象，交给运行时执行并调用默认导出。默认加载 `platform` 应用（bootstrap 为 `platform/server/entry.ts`），`BOOTSTRAP_APP=runtime` 加载 runtime 应用（bootstrap 为 `runtime/server/main.ts`）。
-- 原独立后端运行时的逻辑（模块注册表、快照会话、接口/定时任务执行、数据库同步 HTTP 客户端、WebSocket 连接平台的 HTTP 服务）已移入初始 seed 的 `runtime/server/*` 共享模块，作为普通 app `runtime` 的 bootstrap；`npm run start:runtime` 只是用 `packages/runtime` 加载这个 bootstrap。
-- `npm run build` 通过平台自己的 Store / SnapshotService 把 `packages/runtime/seed-src` 写入初始 app / frontend / module / endpoint / page 记录并生成初始快照。之后在后台编辑 `platform` 应用的接口、页面或 `platform/...` 共享模块即可修改平台自身：页面 / 前端修改刷新即生效，server 修改重启生效。
+- `packages/runtime` 是纯代码运行器，只提供 `NetworkRuntime`：基于 `vm.SourceTextModule` 与 `@jspm/generator`，可以用 `evaluate(source)` 直接运行源码、用 `import(specifier)` 按 URL / `npm:xxx@x.y.z` 加载模块，并桥接 Node 内置模块与少量宿主模块。它不知道 app、快照、manifest 或平台模型。
+- `packages/bootstrap` 是引导代码：包含平台初始 seed 源码、seed 构建脚本、冷启动入口和运行时进程入口。
+  - `start-platform.ts`：冷启动方式，读取本地 `data/bootstrap.json` 与快照对象，把 `manifest.apps.platform.bootstraps.platform` 的 ESM 代码交给 `packages/runtime` 的 `evaluate` 执行。
+  - `start-runtime.ts`：平台兼容方式，通过 `NetworkRuntime.import('http://<platform>/__platform/runtime/bootstrap/runtime')` 直接从平台加载 runtime bootstrap 的 ESM 源码并执行。
+- 平台本身也是应用：`data/store.json` 中有普通 app 记录 `platform`，它有自己的 endpoint 记录（`/__platform/*`、`/__data/*` 等控制与数据接口）、frontend 记录 `admin` 和 14 个 page 记录。平台服务端 / 管理后台 / 后端运行时逻辑都是 `platform/` 下的共享 `module` 记录；没有专门的 platform 记录类型、单独平台清单或 runtime 应用记录。
+- 平台服务端控制接口不硬编码路由：server 在请求进入时按当前工作快照中 `platform` 应用的 endpoints 记录匹配并执行处理函数，注入 `store / db / snapshots / hub / broadcastEvents / port` 等特权上下文。后台接口页可编辑这些接口。
+- 平台的快照构建逻辑（`packages/bootstrap/seed-src/server/snapshot.ts`）属于平台源码本身：它按应用的 `config.bootstraps` 映射把共享模块编译成 `manifest.apps[appKey].bootstraps[name]` 的 ESM 对象，把页面 / 前端 bootstrap 编译进同一套 `data/objects/` 快照清单。平台应用当前有 `platform`（服务端）和 `runtime`（后端运行时逻辑）两个 bootstrap。
+- 原独立后端运行时的逻辑（模块注册表、快照会话、接口/定时任务执行、数据库同步 HTTP 客户端、WebSocket 连接平台的 HTTP 服务）已作为平台 seed 的 `platform/server/runtime/*` 共享模块保存，不属于单独应用；平台通过 `/__platform/runtime/bootstrap/:name` 以兼容网络运行时的 ESM URL 形式提供它，`npm run start:runtime` 用 runtime 包加载执行。
+- `npm run build` 通过平台自己的 Store / SnapshotService 把 `packages/bootstrap/seed-src` 写入初始记录并生成初始快照。之后在后台编辑 `platform` 应用的接口、页面或 `platform/...` 共享模块即可修改平台自身：页面 / 前端修改刷新即生效，server 修改重启生效。
 - 管理后台不经过 Vite 构建，而是复用平台 frontend + page 模型：`/admin/runtime.js` 从快照包加载 `admin` frontend 的 bootstrap 和 page 组件，HTML 通过 import map 从 CDN 加载 react、react-dom、react-router-dom、lucide-react，Tailwind 由浏览器端脚本生成样式。编辑器为原生 textarea，不再加载 Monaco。
 - 调试能力仍通过平台接口（`/__platform/exec`、运行时 WebSocket RPC 等）提供，独立的 debugger 包后续由应用启动代码按需接入。
 
@@ -185,8 +186,8 @@ export default function bootstrap(config: EndpointBootstrapConfig) {
 
 ```bash
 npm run typecheck
-npm run build       # 修改 packages/client 或 packages/runtime/seed-src 后重新构建；已存在的 data 平台源码记录不会被覆盖
-npm start           # 由 runtime 加载 data 中的 platform 应用 bootstrap 并启动
+npm run build       # 修改 packages/client 或 packages/bootstrap/seed-src 后重新构建；已存在的 data 平台源码记录不会被覆盖
+npm start           # 由 bootstrap 冷启动加载 data 中的 platform 应用并启动
 npm run start:runtime
 ```
 
