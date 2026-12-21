@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
+import * as ReactDOMClient from 'react-dom/client';
 import * as RouterDOM from 'react-router-dom';
 import * as jsxRuntime from 'react/jsx-runtime';
 import type { BootstrapData, CodeObject } from './types.ts';
@@ -57,6 +58,7 @@ export function createHashLoader(
       if (spec === 'react') return React;
       if (spec === 'react/jsx-runtime' || spec === 'react/jsx-dev-runtime') return jsxRuntime;
       if (spec === 'react-dom') return ReactDOM;
+      if (spec === 'react-dom/client') return ReactDOMClient;
       if (spec === 'react-router' || spec === 'react-router-dom') return RouterDOM;
       if (spec === 'runtime' || spec === '@platform/runtime') return runtimeModule;
       if (spec === 'db') throw new Error('前端代码不能直接加载 db');

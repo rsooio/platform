@@ -4,7 +4,8 @@ import { serve } from '@hono/node-server';
 import WebSocket from 'ws';
 import * as cron from 'node-cron';
 import { RuntimeEngine } from './engine.ts';
-import { RuntimeError, errorMessage, errorStatus, evalContextFromHeaders, toJsonSafe } from './core.ts';
+import type { CronEventSystem } from './engine.ts';
+import { RuntimeError, errorMessage, errorStatus, evalContextFromHeaders } from './core.ts';
 
 const port = Number(process.env.PORT || 4100);
 const host = process.env.HOST || '127.0.0.1';
@@ -14,7 +15,6 @@ const runtimeId = process.env.RUNTIME_ID || `backend_${randomBytes(4).toString('
 const publicUrl = (process.env.PUBLIC_URL || `http://${host}:${port}`).replace(/\/+$/, '');
 
 const engine = new RuntimeEngine(platformUrl, appKey);
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 for (;;) {
@@ -28,30 +28,49 @@ for (;;) {
 }
 console.log(`[runtime] 已加载应用 ${appKey} 工作快照 ${engine.pkg?.workingRoot.slice(0, 12)}`);
 
-let scheduledJobs: Array<{ id: string; schedule: string; task: ReturnType<typeof cron.schedule> }> = [];
+class NodeCronEvents implements CronEventSystem {
+  private tasks: Array<{ stop: () => void }> = [];
 
-function stopCrons(): void {
-  for (const job of scheduledJobs) {
-    try {
-      void job.task.stop();
-    } catch {
-      // ignore
-    }
+  schedule(expression: string, handler: () => unknown): { stop: () => void } {
+    if (!cron.validate(expression)) throw new RuntimeError(500, `Cron 表达式无效: ${expression}`);
+    const task = cron.schedule(expression, () => {
+      Promise.resolve(handler()).catch((err) => {
+        console.error(`[runtime ${appKey}] 定时任务执行失败:`, errorMessage(err));
+      });
+    });
+    const entry = {
+      stop: () => {
+        try {
+          void task.stop();
+        } catch {
+          // ignore
+        }
+      },
+    };
+    this.tasks.push(entry);
+    return entry;
   }
-  scheduledJobs = [];
+
+  clear(): void {
+    for (const task of this.tasks) task.stop();
+    this.tasks = [];
+  }
 }
 
-function syncCrons(): void {
-  stopCrons();
-  for (const job of engine.workingCrons()) {
-    if (!job.enabled || !job.schedule || !cron.validate(job.schedule)) continue;
-    const task = cron.schedule(job.schedule, () => {
-      void engine
-        .invokeCronById(job.id, { user: null, tenant: null, headers: {}, trigger: 'cron' })
-        .catch((err) => console.error(`[runtime] 定时任务 ${job.name} 执行失败:`, errorMessage(err)));
+const cronEvents = new NodeCronEvents();
+let cronSyncChain: Promise<void> = Promise.resolve();
+
+function requestCronSync(): Promise<void> {
+  cronSyncChain = cronSyncChain
+    .then(async () => {
+      cronEvents.clear();
+      await engine.syncCrons(cronEvents);
+    })
+    .catch((err) => {
+      cronEvents.clear();
+      console.error('[runtime] 同步定时任务失败:', errorMessage(err));
     });
-    scheduledJobs.push({ id: job.id, schedule: job.schedule, task });
-  }
+  return cronSyncChain;
 }
 
 let ws: WebSocket | null = null;
@@ -67,10 +86,16 @@ function sendStatus(): void {
 }
 
 engine.onChange = () => {
-  syncCrons();
+  void requestCronSync();
   sendStatus();
 };
-syncCrons();
+await requestCronSync();
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'content-type,x-user,x-tenant,x-platform-user,x-platform-tenant',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+};
 
 const app = new Hono();
 
@@ -81,10 +106,9 @@ app.onError((err, c) => {
 });
 
 app.use('*', async (c, next) => {
-  c.header('Access-Control-Allow-Origin', '*');
-  c.header('Access-Control-Allow-Headers', 'content-type,x-user,x-tenant,x-platform-user,x-platform-tenant');
-  c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  if (c.req.method.toUpperCase() === 'OPTIONS') return c.body(null, 204);
+  if (c.req.method.toUpperCase() === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
   await next();
 });
 
@@ -92,35 +116,12 @@ app.get('/healthz', (c) => c.json({ ok: true, appKey, runtimeId }));
 app.get('/__runtime/status', (c) => c.json({ ...engine.status(), runtimeId, appKey }));
 
 app.all('*', async (c) => {
-  const method = c.req.method.toUpperCase();
-  const url = new URL(c.req.url);
   const headers = Object.fromEntries(c.req.raw.headers.entries());
   const evalContext = evalContextFromHeaders(headers, {});
-  const query: Record<string, string> = {};
-  url.searchParams.forEach((value, key) => {
-    query[key] = value;
-  });
-  let body: unknown;
-  if (method !== 'GET' && method !== 'HEAD') {
-    const text = await c.req.text();
-    if (text.trim()) {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        throw new RuntimeError(400, '请求体不是合法的 JSON');
-      }
-    }
-  }
-  const result = await engine.invokeHttp({
-    method,
-    path: url.pathname,
-    query,
-    headers,
-    body,
-    evalContext,
-  });
-  if (result === undefined) return c.body(null, 204);
-  return c.json(toJsonSafe(result) as any);
+  const response = await engine.handleHttpRequest(c.req.raw, evalContext);
+  const outHeaders = new Headers(response.headers);
+  for (const [key, value] of Object.entries(CORS_HEADERS)) outHeaders.set(key, value);
+  return new Response(response.body, { status: response.status, headers: outHeaders });
 });
 
 async function handleRpc(msg: any): Promise<unknown> {
@@ -190,7 +191,7 @@ console.log(`Runtime 后端运行时已启动: ${publicUrl}（应用 ${appKey}�
 
 const shutdown = () => {
   clearInterval(statusTimer);
-  stopCrons();
+  cronEvents.clear();
   engine.close();
   try {
     ws?.close();

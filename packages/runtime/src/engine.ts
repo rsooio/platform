@@ -6,7 +6,6 @@ import {
   SnapshotSession,
   errorMessage,
   evalContextFromHeaders,
-  matchEndpointPath,
   toJsonSafe,
 } from './core.ts';
 import type {
@@ -33,27 +32,8 @@ interface SelectedSnapshot {
   meta?: SnapshotMeta;
 }
 
-interface BootstrapRequest {
-  kind: 'endpoint' | 'cron' | 'module';
-  method: string;
-  path: string;
-  params: Record<string, string>;
-  query: Record<string, string>;
-  headers: Record<string, string>;
-  body: unknown;
-  evalContext: EvalContext;
-  trigger?: string;
-  job?: { id: string; name: string; schedule: string };
-  execute: (session: SnapshotSession, extra: Record<string, any>) => Promise<any>;
-}
-
-export interface HttpRequestInput {
-  method: string;
-  path: string;
-  query: Record<string, string>;
-  headers: Record<string, string>;
-  body: unknown;
-  evalContext: EvalContext;
+export interface CronEventSystem {
+  schedule(expression: string, handler: () => unknown): unknown;
 }
 
 export class RuntimeEngine {
@@ -64,11 +44,44 @@ export class RuntimeEngine {
   pkg: RuntimePackage | null = null;
   onChange: (() => void) | null = null;
   private bundles = new Map<string, SnapshotBundle>();
+  private endpointFetches = new Map<string, (request: Request) => Promise<Response>>();
 
   constructor(platformUrl: string, appKey: string) {
     this.platformUrl = platformUrl.replace(/\/+$/, '');
     this.appKey = appKey;
     this.dbClient = new DbClient(this.platformUrl);
+  }
+
+  private log(...args: unknown[]): void {
+    console.log(`[runtime ${this.appKey}]`, ...args);
+  }
+
+  private sessionOptions(
+    bundle: SnapshotBundle,
+    handle: InvocationHandle,
+    appKey: string,
+  ): {
+    bundle: SnapshotBundle;
+    handle: InvocationHandle;
+    appKey: string;
+    dbClient: DbClient;
+    log: (...args: unknown[]) => void;
+    requestApp: (targetAppKey: string, request: Request) => Promise<Response>;
+  } {
+    return {
+      bundle,
+      handle,
+      appKey,
+      dbClient: this.dbClient,
+      log: (...args: unknown[]) => this.log(...args),
+      requestApp: async (targetAppKey, request) => {
+        await this.buildEndpointFetch(bundle, targetAppKey);
+        const key = `${bundle.hash}:${targetAppKey}`;
+        const fetchFn = this.endpointFetches.get(key);
+        if (!fetchFn) throw new RuntimeError(500, `接口应用组装失败: ${targetAppKey}`);
+        return await fetchFn(request);
+      },
+    };
   }
 
   private async fetchJson(path: string): Promise<any> {
@@ -89,7 +102,9 @@ export class RuntimeEngine {
   }
 
   async init(): Promise<void> {
-    const pkg = (await this.fetchJson(`/__platform/runtime/package/${encodeURIComponent(this.appKey)}`)) as RuntimePackage;
+    const pkg = (await this.fetchJson(
+      `/__platform/runtime/package/${encodeURIComponent(this.appKey)}`,
+    )) as RuntimePackage;
     await this.applyPackage(pkg);
   }
 
@@ -106,12 +121,20 @@ export class RuntimeEngine {
     for (const hash of [...this.bundles.keys()]) {
       if (!keep.has(hash)) this.bundles.delete(hash);
     }
+    for (const key of [...this.endpointFetches.keys()]) {
+      if (!keep.has(key.split(':')[0])) this.endpointFetches.delete(key);
+    }
+    for (const key of [...this.assemblyPromises.keys()]) {
+      if (!keep.has(key.split(':')[0])) this.assemblyPromises.delete(key);
+    }
   }
 
   async ensureBundle(hash: string): Promise<SnapshotBundle> {
     const cached = this.bundles.get(hash);
     if (cached) return cached;
-    const bundle = (await this.fetchJson(`/__platform/runtime/snapshots/${encodeURIComponent(hash)}`)) as SnapshotBundle;
+    const bundle = (await this.fetchJson(
+      `/__platform/runtime/snapshots/${encodeURIComponent(hash)}`,
+    )) as SnapshotBundle;
     this.bundles.set(hash, bundle);
     return bundle;
   }
@@ -128,13 +151,7 @@ export class RuntimeEngine {
     evalContext: EvalContext,
   ): Promise<{ bundle: SnapshotBundle; hash: string; meta?: SnapshotMeta }> {
     const app = this.currentApp(workingBundle);
-    const session = new SnapshotSession({
-      bundle: workingBundle,
-      handle,
-      appKey: this.appKey,
-      dbClient: this.dbClient,
-      log: (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args),
-    });
+    const session = new SnapshotSession(this.sessionOptions(workingBundle, handle, this.appKey));
     const raw = await session.invokeFunction(app.scripts.flag, 'default', [
       { ...evalContext, appKey: this.appKey },
     ]);
@@ -184,87 +201,72 @@ export class RuntimeEngine {
     }
   }
 
-  private async runWithBootstrap(selected: SelectedSnapshot, request: BootstrapRequest): Promise<any> {
-    const app = this.currentApp(selected.bundle);
-    const log = (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args);
-    const session = new SnapshotSession({
-      bundle: selected.bundle,
-      handle: selected.handle,
-      appKey: this.appKey,
-      dbClient: this.dbClient,
-      log,
-    });
-    const baseCtx: Record<string, any> = {
-      appKey: this.appKey,
-      entry: request.kind,
-      method: request.method,
-      path: request.path,
-      params: request.params,
-      query: request.query,
-      body: request.body,
-      headers: request.headers,
-      user: request.evalContext.user,
-      tenant: request.evalContext.tenant,
-      evalContext: request.evalContext,
-      snapshot: selected.hash,
-      db: session.dbApi,
-      log,
-    };
-    if (request.kind === 'cron') {
-      baseCtx.trigger = request.trigger;
-      baseCtx.job = request.job;
+  /** 调用接口处理函数（固定快照根 hash，嵌套 require 走该快照依赖图） */
+  private async invokeEndpointHandler(
+    bundle: SnapshotBundle,
+    targetAppKey: string,
+    entryHash: string,
+    ctx: Record<string, any>,
+  ): Promise<any> {
+    const handle = new InvocationHandle(this.registry, bundle);
+    try {
+      const session = new SnapshotSession(this.sessionOptions(bundle, handle, targetAppKey));
+      return await session.invokeFunction(entryHash, 'default', [ctx]);
+    } finally {
+      handle.releaseAll();
     }
-    const next = async (overrides?: unknown): Promise<any> => {
-      const extra = overrides && typeof overrides === 'object' ? (overrides as Record<string, any>) : {};
-      return await request.execute(session, extra);
-    };
-    return await session.invokeFunction(app.scripts.serverBootstrap, 'default', [baseCtx, next]);
   }
 
-  async invokeHttp(input: HttpRequestInput): Promise<any> {
-    return await this.withSelection(input.evalContext, async (selected) => {
-      const app = this.currentApp(selected.bundle);
-      let matched: ManifestEndpoint | undefined;
-      let params: Record<string, string> | null = null;
-      for (const ep of app.endpoints) {
-        if (ep.method.toUpperCase() !== input.method) continue;
-        const candidate = matchEndpointPath(ep.path, input.path);
-        if (candidate) {
-          matched = ep;
-          params = candidate;
-          break;
+  private assemblyPromises = new Map<string, Promise<void>>();
+
+  private buildEndpointFetch(bundle: SnapshotBundle, targetAppKey: string): Promise<void> {
+    const key = `${bundle.hash}:${targetAppKey}`;
+    const existing = this.assemblyPromises.get(key);
+    if (existing) return existing;
+    const appManifest = bundle.manifest.apps[targetAppKey];
+    if (!appManifest) return Promise.reject(new RuntimeError(404, `快照中不存在应用: ${targetAppKey}`));
+    const models = appManifest.models.map((item) => item.name);
+    const task = (async () => {
+      const handle = new InvocationHandle(this.registry, bundle);
+      try {
+        const session = new SnapshotSession(this.sessionOptions(bundle, handle, targetAppKey));
+        const config = {
+          appKey: targetAppKey,
+          endpoints: appManifest.endpoints.map((ep) => ({
+            id: ep.id,
+            name: ep.name,
+            config: { method: ep.method.toUpperCase(), path: ep.path },
+            metadata: ep,
+            handler: async (ctx: Record<string, any>) =>
+              await this.invokeEndpointHandler(bundle, targetAppKey, ep.entry, ctx),
+          })),
+          db: this.dbClient.api(targetAppKey, models),
+          log: (...args: unknown[]) => this.log(...args),
+        };
+        const fetchFn = await session.invokeFunction(appManifest.scripts.endpointBootstrap, 'default', [config]);
+        if (typeof fetchFn !== 'function') {
+          throw new RuntimeError(500, '接口 bootstrap 必须返回 fetch 函数');
         }
+        this.endpointFetches.set(key, fetchFn as (request: Request) => Promise<Response>);
+      } finally {
+        handle.releaseAll();
       }
-      if (!matched || !params) {
-        throw new RuntimeError(404, `接口不存在: ${input.method} ${input.path}`);
-      }
-      const endpoint = matched;
-      const endpointParams = params;
-      const log = (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args);
-      return await this.runWithBootstrap(selected, {
-        kind: 'endpoint',
-        method: input.method,
-        path: input.path,
-        params: endpointParams,
-        query: input.query,
-        headers: input.headers,
-        body: input.body,
-        evalContext: input.evalContext,
-        execute: async (session, extra) => {
-          const ctx = {
-            method: input.method,
-            path: input.path,
-            params: endpointParams,
-            query: input.query,
-            headers: input.headers,
-            body: input.body,
-            db: session.dbApi,
-            log,
-            ...extra,
-          };
-          return await session.invokeFunction(endpoint.entry, 'default', [ctx]);
-        },
-      });
+    })();
+    this.assemblyPromises.set(key, task);
+    task.catch((err) => {
+      this.assemblyPromises.delete(key);
+      this.endpointFetches.delete(key);
+      console.error('[runtime] 组装接口入口失败:', errorMessage(err));
+    });
+    return task;
+  }
+
+  async handleHttpRequest(request: Request, evalContext: EvalContext): Promise<Response> {
+    return await this.withSelection(evalContext, async (selected) => {
+      await this.buildEndpointFetch(selected.bundle, this.appKey);
+      const fetchFn = this.endpointFetches.get(`${selected.bundle.hash}:${this.appKey}`);
+      if (!fetchFn) throw new RuntimeError(500, '接口应用组装失败');
+      return await fetchFn(request);
     });
   }
 
@@ -275,71 +277,123 @@ export class RuntimeEngine {
         app.crons.find((item) => item.id === recordId) ?? app.crons.find((item) => item.name === recordId);
       if (!job) throw new RuntimeError(404, `定时任务不存在: ${recordId}`);
       const trigger = evalContext.trigger === 'cron' ? 'cron' : 'manual';
-      const log = (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args);
-      const headers = evalContext.headers ?? {};
-      return await this.runWithBootstrap(selected, {
-        kind: 'cron',
+      const log = (...args: unknown[]) => this.log(...args);
+      const session = new SnapshotSession(this.sessionOptions(selected.bundle, selected.handle, this.appKey));
+      const ctx = {
+        trigger,
+        job: { id: job.id, name: job.name, schedule: job.schedule },
         method: 'CRON',
         path: '',
         params: {},
         query: {},
-        headers,
-        body: undefined,
-        evalContext,
-        trigger,
-        job: { id: job.id, name: job.name, schedule: job.schedule },
-        execute: async (session, extra) => {
-          const ctx = {
-            trigger,
-            job: { id: job.id, name: job.name, schedule: job.schedule },
-            method: 'CRON',
-            path: '',
-            params: {},
-            query: {},
-            headers,
-            db: session.dbApi,
-            log,
-            ...extra,
+        headers: evalContext.headers ?? {},
+        db: session.dbApi,
+        log,
+      };
+      return await session.invokeFunction(job.entry, 'default', [ctx]);
+    });
+  }
+
+  /** 按工作快照的定时任务 bootstrap 把它们注册到事件系统 */
+  async syncCrons(events: CronEventSystem): Promise<void> {
+    if (!this.pkg) return;
+    const working = await this.ensureBundle(this.pkg.workingRoot);
+    const app = this.currentApp(working);
+    const log = (...args: unknown[]) => this.log(...args);
+    const handle = new InvocationHandle(this.registry, working);
+    try {
+      const session = new SnapshotSession(this.sessionOptions(working, handle, this.appKey));
+      const models = app.models.map((item) => item.name);
+      const crons = app.crons.map((job) => ({
+        id: job.id,
+        name: job.name,
+        config: { schedule: job.schedule, enabled: job.enabled },
+        metadata: job,
+        handler: async (ctx?: Record<string, any>) => {
+          const headers = ctx && typeof ctx.headers === 'object' ? (ctx.headers as Record<string, string>) : {};
+          const evalContext: EvalContext = {
+            ...evalContextFromHeaders(headers, { user: ctx?.user, tenant: ctx?.tenant }),
+            trigger: 'cron',
           };
-          return await session.invokeFunction(job.entry, 'default', [ctx]);
+          return await this.invokeCronById(job.id, evalContext);
         },
-      });
+      }));
+      await session.invokeFunction(app.scripts.cronBootstrap, 'default', [
+        {
+          appKey: this.appKey,
+          crons,
+          events,
+          db: this.dbClient.api(this.appKey, models),
+          log,
+        },
+      ]);
+    } finally {
+      handle.releaseAll();
+    }
+  }
+
+  private debugRequest(
+    endpoint: ManifestEndpoint,
+    ctxIn: Record<string, any>,
+    evalContext: EvalContext,
+  ): Request {
+    const params = ctxIn.params && typeof ctxIn.params === 'object' ? ctxIn.params : {};
+    const pathname = endpoint.path.replace(/:([A-Za-z0-9_]+)/g, (_match, key: string) =>
+      encodeURIComponent(String(params[key] ?? 'debug')),
+    );
+    const search = new URLSearchParams();
+    if (ctxIn.query && typeof ctxIn.query === 'object') {
+      for (const [key, value] of Object.entries(ctxIn.query)) {
+        if (value !== undefined && value !== null) search.set(key, String(value));
+      }
+    }
+    const headers = new Headers();
+    if (ctxIn.headers && typeof ctxIn.headers === 'object') {
+      for (const [key, value] of Object.entries(ctxIn.headers)) {
+        if (value !== undefined && value !== null) headers.set(key, String(value));
+      }
+    }
+    if (evalContext.user) headers.set('x-user', evalContext.user);
+    if (evalContext.tenant) headers.set('x-tenant', evalContext.tenant);
+    const method = endpoint.method.toUpperCase();
+    let body: string | undefined;
+    if (method !== 'GET' && method !== 'HEAD' && ctxIn.body !== undefined) {
+      headers.set('content-type', 'application/json');
+      body = JSON.stringify(ctxIn.body);
+    }
+    return new Request(`http://runtime.local${pathname}${search.toString() ? `?${search}` : ''}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body } : {}),
     });
   }
 
   async invokeEndpointById(recordId: string, ctxIn: Record<string, any>, evalContext: EvalContext): Promise<any> {
     return await this.withSelection(evalContext, async (selected) => {
-      const app = this.currentApp(selected.bundle);
-      const endpoint = app.endpoints.find((item) => item.id === recordId);
+      const appManifest = this.currentApp(selected.bundle);
+      const endpoint = appManifest.endpoints.find((item) => item.id === recordId);
       if (!endpoint) throw new RuntimeError(404, `接口不存在: ${recordId}`);
-      const params = ctxIn.params && typeof ctxIn.params === 'object' ? ctxIn.params : {};
-      const query = ctxIn.query && typeof ctxIn.query === 'object' ? ctxIn.query : {};
-      const headers = ctxIn.headers && typeof ctxIn.headers === 'object' ? ctxIn.headers : {};
-      const log = (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args);
-      return await this.runWithBootstrap(selected, {
-        kind: 'endpoint',
-        method: endpoint.method,
-        path: endpoint.path,
-        params,
-        query,
-        headers,
-        body: ctxIn.body,
-        evalContext,
-        execute: async (session, extra) => {
-          const ctx = {
-            method: endpoint.method,
-            path: endpoint.path,
-            params,
-            query,
-            headers,
-            body: ctxIn.body,
-            db: session.dbApi,
-            log,
-            ...extra,
-          };
-          return await session.invokeFunction(endpoint.entry, 'default', [ctx]);
-        },
-      });
+      const request = this.debugRequest(endpoint, ctxIn, evalContext);
+      await this.buildEndpointFetch(selected.bundle, this.appKey);
+      const fetchFn = this.endpointFetches.get(`${selected.bundle.hash}:${this.appKey}`);
+      if (!fetchFn) throw new RuntimeError(500, '接口应用组装失败');
+      const response = await fetchFn(request);
+      const text = await response.text();
+      if (response.status === 204) return undefined;
+      let data: any = text;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        // keep text
+      }
+      if (!response.ok) {
+        const message =
+          data && typeof data === 'object' && typeof data.error === 'string'
+            ? data.error
+            : text || `HTTP ${response.status}`;
+        throw new RuntimeError(response.status, message);
+      }
+      return data;
     });
   }
 
@@ -358,39 +412,21 @@ export class RuntimeEngine {
     return await this.withSelection(evalContext, async (selected) => {
       const hash = selected.bundle.manifest.modules[file];
       if (!hash) throw new RuntimeError(404, `共享模块不存在: ${file}`);
-      const sessionAppKey = appKeyInput && selected.bundle.manifest.apps[appKeyInput] ? appKeyInput : this.appKey;
-      const log = (...args: unknown[]) => console.log(`[runtime ${this.appKey}]`, ...args);
-      return await this.runWithBootstrap(selected, {
-        kind: 'module',
+      const sessionAppKey =
+        appKeyInput && selected.bundle.manifest.apps[appKeyInput] ? appKeyInput : this.appKey;
+      const log = (...args: unknown[]) => this.log(...args);
+      const session = new SnapshotSession(this.sessionOptions(selected.bundle, selected.handle, sessionAppKey));
+      const ctx = {
         method: 'TEST',
         path: '/',
         params: ctxIn.params && typeof ctxIn.params === 'object' ? ctxIn.params : {},
         query: ctxIn.query && typeof ctxIn.query === 'object' ? ctxIn.query : {},
         headers: ctxIn.headers && typeof ctxIn.headers === 'object' ? ctxIn.headers : {},
         body: ctxIn.body,
-        evalContext,
-        execute: async (_session, extra) => {
-          const session = new SnapshotSession({
-            bundle: selected.bundle,
-            handle: selected.handle,
-            appKey: sessionAppKey,
-            dbClient: this.dbClient,
-            log,
-          });
-          const ctx = {
-            method: 'TEST',
-            path: '/',
-            params: ctxIn.params && typeof ctxIn.params === 'object' ? ctxIn.params : {},
-            query: ctxIn.query && typeof ctxIn.query === 'object' ? ctxIn.query : {},
-            headers: ctxIn.headers && typeof ctxIn.headers === 'object' ? ctxIn.headers : {},
-            body: ctxIn.body,
-            db: session.dbApi,
-            log,
-            ...extra,
-          };
-          return await session.invokeFunction(hash, handler || 'main', [ctx]);
-        },
-      });
+        db: session.dbApi,
+        log,
+      };
+      return await session.invokeFunction(hash, handler || 'main', [ctx]);
     });
   }
 
@@ -422,13 +458,6 @@ export class RuntimeEngine {
     } catch (err) {
       return { ok: false, error: errorMessage(err), durationMs: Date.now() - startedAt };
     }
-  }
-
-  workingCrons(): ManifestCron[] {
-    if (!this.pkg) return [];
-    const bundle = this.bundles.get(this.pkg.workingRoot);
-    const app = bundle?.manifest.apps[this.appKey];
-    return app ? app.crons : [];
   }
 
   status(): Record<string, unknown> {

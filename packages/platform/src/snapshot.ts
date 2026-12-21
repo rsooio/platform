@@ -5,7 +5,7 @@ import { transformSync } from 'esbuild';
 import { PlatformError } from './types.ts';
 import type { PlatformRecord } from './types.ts';
 import type { Store } from './store.ts';
-import { DEFAULT_SCRIPTS } from './scripts.ts';
+import { DEFAULT_CRON_BOOTSTRAP, DEFAULT_ENDPOINT_BOOTSTRAP, DEFAULT_FLAG_SCRIPT, DEFAULT_FRONTEND_BOOTSTRAP } from './scripts.ts';
 
 export type Loader = 'js' | 'jsx' | 'ts' | 'tsx';
 
@@ -26,6 +26,7 @@ export interface ManifestPage {
 export interface ManifestFrontend {
   key: string;
   title: string;
+  bootstrap: string;
   pages: ManifestPage[];
 }
 
@@ -53,7 +54,7 @@ export interface ManifestApp {
   endpoints: ManifestEndpoint[];
   crons: ManifestCron[];
   models: Array<{ id: string; name: string; config: Record<string, any> }>;
-  scripts: { flag: string; frontendBootstrap: string; serverBootstrap: string };
+  scripts: { flag: string; endpointBootstrap: string; cronBootstrap: string };
 }
 
 export interface Manifest {
@@ -96,6 +97,7 @@ const EXTERNALS = new Set([
   'react/jsx-runtime',
   'react/jsx-dev-runtime',
   'react-dom',
+  'react-dom/client',
   'react-router',
   'react-router-dom',
   'runtime',
@@ -305,7 +307,6 @@ export class SnapshotService {
     resolveGraph();
 
     const scriptRecords = this.store.list('script');
-    const scriptFallback = new Map(DEFAULT_SCRIPTS.map((def) => [def.name, def]));
 
     const apps: Record<string, ManifestApp> = {};
     for (const appRec of this.store.list('app').sort((a, b) => a.name.localeCompare(b.name))) {
@@ -337,7 +338,13 @@ export class SnapshotService {
             entry,
           });
         }
-        frontends.push({ key: fe.name, title: String(fe.config?.title ?? ''), pages });
+        const bootstrap = putCode(
+          `frontend-bootstrap:${appKey}:${fe.name}`,
+          fe.bootstrap || DEFAULT_FRONTEND_BOOTSTRAP,
+          'tsx',
+          '',
+        );
+        frontends.push({ key: fe.name, title: String(fe.config?.title ?? ''), bootstrap, pages });
       }
 
       const endpoints: ManifestEndpoint[] = [];
@@ -366,12 +373,23 @@ export class SnapshotService {
         config: rec.config ?? {},
       }));
 
-      const scriptHashes: Record<string, string> = {};
-      for (const def of DEFAULT_SCRIPTS) {
-        const rec = scriptRecords.find((item) => item.appKey === appKey && item.name === def.name);
-        const code = rec ? rec.code : scriptFallback.get(def.name)?.code ?? '';
-        scriptHashes[def.name] = putCode(`script:${appKey}:${def.name}`, code, 'ts', '');
-      }
+      const scriptCode = (name: string, fallback: string) => {
+        const rec = scriptRecords.find((item) => item.appKey === appKey && item.name === name);
+        return rec ? rec.code : fallback;
+      };
+      const flagHash = putCode(`flag:${appKey}`, scriptCode('flag', DEFAULT_FLAG_SCRIPT), 'ts', '');
+      const endpointBootstrapHash = putCode(
+        `endpoint-bootstrap:${appKey}`,
+        scriptCode('endpoint-bootstrap', DEFAULT_ENDPOINT_BOOTSTRAP),
+        'ts',
+        '',
+      );
+      const cronBootstrapHash = putCode(
+        `cron-bootstrap:${appKey}`,
+        scriptCode('cron-bootstrap', DEFAULT_CRON_BOOTSTRAP),
+        'ts',
+        '',
+      );
 
       apps[appKey] = {
         key: appKey,
@@ -384,9 +402,9 @@ export class SnapshotService {
         crons,
         models,
         scripts: {
-          flag: scriptHashes.flag,
-          frontendBootstrap: scriptHashes['frontend-bootstrap'],
-          serverBootstrap: scriptHashes['server-bootstrap'],
+          flag: flagHash,
+          endpointBootstrap: endpointBootstrapHash,
+          cronBootstrap: cronBootstrapHash,
         },
       };
     }
@@ -467,9 +485,12 @@ export class SnapshotService {
     const pending = new Set<string>();
     for (const app of Object.values(m.apps)) {
       pending.add(app.scripts.flag);
-      pending.add(app.scripts.frontendBootstrap);
-      pending.add(app.scripts.serverBootstrap);
-      for (const fe of app.frontends) for (const page of fe.pages) pending.add(page.entry);
+      pending.add(app.scripts.endpointBootstrap);
+      pending.add(app.scripts.cronBootstrap);
+      for (const fe of app.frontends) {
+        pending.add(fe.bootstrap);
+        for (const page of fe.pages) pending.add(page.entry);
+      }
       for (const ep of app.endpoints) pending.add(ep.entry);
       for (const job of app.crons) pending.add(job.entry);
     }

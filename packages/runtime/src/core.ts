@@ -17,6 +17,7 @@ export interface ManifestPage {
 export interface ManifestFrontend {
   key: string;
   title: string;
+  bootstrap: string;
   pages: ManifestPage[];
 }
 
@@ -44,7 +45,7 @@ export interface ManifestApp {
   endpoints: ManifestEndpoint[];
   crons: ManifestCron[];
   models: Array<{ id: string; name: string; config: Record<string, any> }>;
-  scripts: { flag: string; frontendBootstrap: string; serverBootstrap: string };
+  scripts: { flag: string; endpointBootstrap: string; cronBootstrap: string };
 }
 
 export interface Manifest {
@@ -227,6 +228,7 @@ export interface SessionOptions {
   appKey: string;
   dbClient: DbClient;
   log: (...args: unknown[]) => void;
+  requestApp?: (targetAppKey: string, request: Request) => Promise<Response>;
 }
 
 export class SnapshotSession {
@@ -346,6 +348,25 @@ export class SnapshotSession {
 
     const method = String(init?.method || 'GET').toUpperCase();
     const headers = headerRecord(init?.headers);
+    if (this.opts.requestApp) {
+      const requestHeaders = new Headers();
+      for (const [key, value] of Object.entries(headers)) requestHeaders.set(key, value);
+      let requestBody: string | undefined;
+      if (method !== 'GET' && method !== 'HEAD' && init?.body !== undefined) {
+        if (typeof init.body === 'string') {
+          requestBody = init.body;
+        } else {
+          requestBody = JSON.stringify(init.body);
+          if (!requestHeaders.has('content-type')) requestHeaders.set('content-type', 'application/json');
+        }
+      }
+      const request = new Request(`http://runtime.local${url.pathname}${url.search}`, {
+        method,
+        headers: requestHeaders,
+        ...(requestBody !== undefined ? { body: requestBody } : {}),
+      });
+      return await this.opts.requestApp(host, request);
+    }
     let body: unknown = init?.body;
     if (typeof body === 'string' && body.trim()) {
       try {

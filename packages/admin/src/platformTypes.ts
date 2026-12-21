@@ -64,41 +64,51 @@ export const PLATFORM_TYPES = `declare module 'platform' {
     [key: string]: any;
   }
 
-  export interface FrontendBootstrapContext {
+  export interface EndpointDescriptor {
+    id: string;
+    name: string;
+    config: { method: string; path: string };
+    metadata: any;
+    handler(ctx: EndpointContext): Promise<any>;
+  }
+
+  export interface EndpointBootstrapConfig {
+    appKey: string;
+    endpoints: EndpointDescriptor[];
+    db: Db;
+    log(...args: unknown[]): void;
+  }
+
+  export interface CronDescriptor {
+    id: string;
+    name: string;
+    config: { schedule: string; enabled: boolean };
+    metadata: any;
+    handler(ctx?: any): Promise<any>;
+  }
+
+  export interface CronBootstrapConfig {
+    appKey: string;
+    crons: CronDescriptor[];
+    events: CronEventSystem;
+    db: Db;
+    log(...args: unknown[]): void;
+  }
+
+  export interface CronEventSystem {
+    schedule(expression: string, handler: () => unknown): any;
+  }
+
+  export interface FrontendBootstrapConfig {
     app: { key: string; title?: string };
     frontend: { key: string; title?: string };
     snapshot: string;
     evalContext: { user?: string | null; tenant?: string | null };
     pages: Array<{ id: string; name: string; route: string; title?: string; entry: string }>;
+    basename: string;
     load(hash: string): any;
-    loadPage(ref: any): any;
-    start(options?: { basename?: string; pages?: any[] }): any;
-    mount(element: any): any;
-    React: any;
-    RouterDOM: any;
-    h: any;
+    loadPage(page: any): any;
   }
-
-  export interface ServerBootstrapContext {
-    appKey: string;
-    entry: 'endpoint' | 'cron' | 'module';
-    method: string;
-    path: string;
-    params: Record<string, string>;
-    query: Record<string, string>;
-    body: any;
-    headers: Record<string, string>;
-    user: string | null;
-    tenant: string | null;
-    evalContext: any;
-    snapshot: string;
-    db: Db;
-    log(...args: unknown[]): void;
-    trigger?: string;
-    job?: any;
-  }
-
-  export type ServerBootstrapNext = (overrides?: Record<string, any>) => Promise<any>;
 
 }
 
@@ -111,9 +121,12 @@ type CronContext = import('platform').CronContext;
 type EndpointHandler = import('platform').EndpointHandler;
 type CronHandler = import('platform').CronHandler;
 type FlagContext = import('platform').FlagContext;
-type FrontendBootstrapContext = import('platform').FrontendBootstrapContext;
-type ServerBootstrapContext = import('platform').ServerBootstrapContext;
-type ServerBootstrapNext = import('platform').ServerBootstrapNext;
+type EndpointDescriptor = import('platform').EndpointDescriptor;
+type EndpointBootstrapConfig = import('platform').EndpointBootstrapConfig;
+type CronDescriptor = import('platform').CronDescriptor;
+type CronBootstrapConfig = import('platform').CronBootstrapConfig;
+type CronEventSystem = import('platform').CronEventSystem;
+type FrontendBootstrapConfig = import('platform').FrontendBootstrapConfig;
 
 declare function require(id: string): any;
 declare const module: { exports: any };

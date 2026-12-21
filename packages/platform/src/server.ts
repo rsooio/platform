@@ -6,7 +6,7 @@ import { serve } from '@hono/node-server';
 import { Store } from './store.ts';
 import { Db } from './db.ts';
 import { ensureApps, seedDb, seedStore } from './seed.ts';
-import { ensureAppScripts } from './scripts.ts';
+import { ensureAppScripts, ensureBootstraps } from './scripts.ts';
 import { SnapshotService } from './snapshot.ts';
 import { RuntimeHub } from './runtimes.ts';
 import { PlatformError, errorMessage, errorStatus } from './types.ts';
@@ -103,6 +103,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
   if (store.list().length === 0) seedStore(store);
   ensureApps(store);
   ensureAppScripts(store);
+  ensureBootstraps(store);
   const db = new Db(path.join(dataDir, 'db.json'), store);
   seedDb(db);
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, ExternalLink, Pencil, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
+import { Circle, Compass, ExternalLink, Flag, Pencil, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
 import { dataApi, errorText, runApi } from '../api.ts';
 import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
 import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
@@ -7,12 +7,21 @@ import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
 import { PreviewOverlay } from './PreviewOverlay.tsx';
 import { FrontendModal } from './FrontendModal.tsx';
+import { DangerScriptModal } from './DangerScriptModal.tsx';
 import { Modal, btn, btnDanger, btnPrimary, cx, formatRunResult, inputCls, outputCls } from '../ui.tsx';
 
 type RecordsType = Exclude<CodeType, 'module'>;
 
+
 function toDraft(rec: PlatformRecord): RecordDraft {
-  return { id: rec.id, type: rec.type, config: structuredClone(rec.config), code: rec.code, appKey: rec.appKey, frontend: rec.frontend };
+  return {
+    id: rec.id,
+    type: rec.type,
+    config: structuredClone(rec.config),
+    code: rec.code,
+    appKey: rec.appKey,
+    frontend: rec.frontend,
+  };
 }
 
 function snapshotOf(draft: RecordDraft): string {
@@ -174,6 +183,10 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; config: Record<string, any> } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [frontendEditOpen, setFrontendEditOpen] = useState(false);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [endpointBootstrapOpen, setEndpointBootstrapOpen] = useState(false);
+  const [cronBootstrapOpen, setCronBootstrapOpen] = useState(false);
+  const [frontendBootstrapOpen, setFrontendBootstrapOpen] = useState(false);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
   const filtered = items.filter((rec) => {
@@ -381,6 +394,21 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
   };
 
   const job = cronJobs.find((item) => item.id === draft?.id);
+  const scriptRecord = (name: string) =>
+    records.find((rec) => rec.type === 'script' && rec.appKey === appKey && rec.name === name) ?? null;
+  const saveAppScript = async (name: string, code: string) => {
+    const rec = scriptRecord(name);
+    await dataApi.save({
+      ...(rec?.id ? { id: rec.id } : {}),
+      type: 'script',
+      name,
+      config: {},
+      code,
+      appKey,
+    });
+    await reload();
+    notify('已保存，运行时将热更新');
+  };
 
   return (
     <div className="flex min-w-0 flex-1">
@@ -398,6 +426,51 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
                   onClick={() => setFrontendEditOpen(true)}
                 >
                   <Pencil size={14} />
+                </button>
+              ) : null}
+
+              {type === 'endpoint' ? (
+                <>
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-amber-600 transition hover:bg-amber-50"
+                    title="分发"
+                    aria-label="分发"
+                    onClick={() => setFlagOpen(true)}
+                  >
+                    <Flag size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-amber-600 transition hover:bg-amber-50"
+                    title="接口引导"
+                    aria-label="接口引导"
+                    onClick={() => setEndpointBootstrapOpen(true)}
+                  >
+                    <Compass size={14} />
+                  </button>
+                </>
+              ) : null}
+              {type === 'cron' ? (
+                <button
+                  type="button"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-amber-600 transition hover:bg-amber-50"
+                  title="定时任务引导"
+                  aria-label="定时任务引导"
+                  onClick={() => setCronBootstrapOpen(true)}
+                >
+                  <Compass size={14} />
+                </button>
+              ) : null}
+              {type === 'page' && frontendRecord ? (
+                <button
+                  type="button"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-amber-600 transition hover:bg-amber-50"
+                  title="前端引导"
+                  aria-label="前端引导"
+                  onClick={() => setFrontendBootstrapOpen(true)}
+                >
+                  <Compass size={14} />
                 </button>
               ) : null}
               <button
@@ -595,6 +668,63 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
           onClose={() => setFrontendEditOpen(false)}
           reload={reload}
           notify={notify}
+        />
+      ) : null}
+
+      {flagOpen ? (
+        <DangerScriptModal
+          title="分发"
+          description="入口执行时运行，输入求值上下文 { user, tenant, headers }，返回快照名称 / 哈希 / id；返回 latest 使用最新配置。"
+          code={scriptRecord('flag')?.code ?? ''}
+          path={`file:///platform/__views__/flag-${appKey}.ts`}
+          onSave={(code) => saveAppScript('flag', code)}
+          onClose={() => setFlagOpen(false)}
+        />
+      ) : null}
+
+      {endpointBootstrapOpen ? (
+        <DangerScriptModal
+          title="接口引导"
+          description="入口函数：接收应用全部接口配置（元数据 + 处理函数），返回一个 fetch(request) 入口。运行时按快照组装，再由分发脚本选择快照。"
+          code={scriptRecord('endpoint-bootstrap')?.code ?? ''}
+          path={`file:///platform/__views__/endpoint-bootstrap-${appKey}.ts`}
+          onSave={(code) => saveAppScript('endpoint-bootstrap', code)}
+          onClose={() => setEndpointBootstrapOpen(false)}
+        />
+      ) : null}
+
+      {cronBootstrapOpen ? (
+        <DangerScriptModal
+          title="定时任务引导"
+          description="入口函数：接收应用全部定时任务配置（元数据 + 处理函数），注册到事件系统 events.schedule(expression, handler)。"
+          code={scriptRecord('cron-bootstrap')?.code ?? ''}
+          path={`file:///platform/__views__/cron-bootstrap-${appKey}.ts`}
+          onSave={(code) => saveAppScript('cron-bootstrap', code)}
+          onClose={() => setCronBootstrapOpen(false)}
+        />
+      ) : null}
+
+      {frontendBootstrapOpen && frontendRecord ? (
+        <DangerScriptModal
+          title="前端引导"
+          description="入口函数：接收前端配置（页面元数据 + 页面组件），组装路由并挂载应用；修改后静态预览热更新。"
+          code={frontendRecord.bootstrap ?? ''}
+          language="typescript"
+          path={`file:///platform/__views__/frontend-${frontendRecord.name}-bootstrap.tsx`}
+          onSave={async (code) => {
+            await dataApi.save({
+              id: frontendRecord.id,
+              type: 'frontend',
+              name: frontendRecord.name,
+              config: frontendRecord.config,
+              code: frontendRecord.code,
+              bootstrap: code,
+              appKey,
+            });
+            await reload();
+            notify('已保存，运行时将热更新');
+          }}
+          onClose={() => setFrontendBootstrapOpen(false)}
         />
       ) : null}
 

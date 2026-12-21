@@ -18,7 +18,7 @@ npm start                # 平台配置中心，默认 http://127.0.0.1:3000
 PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 后端运行时 :4100
 ```
 
-打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库、共享代码和 3 个动态脚本。配置与快照对象存在 `data/`。
+打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库、共享代码，以及接口 / 定时任务 / 前端各自的 bootstrap。配置与快照对象存在 `data/`。
 
 后端运行时环境变量：`PLATFORM_URL`、`APP_KEY`、`HOST`、`PORT`、`PUBLIC_URL`（可选）、`RUNTIME_ID`（可选）。
 
@@ -26,7 +26,7 @@ PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 后端
 
 ### 应用
 
-一个应用有自己的接口、定时任务、数据库模型、前端应用和动态脚本。代码里用 `fetch('http://<appKey>/...')` 调用接口，`<appKey>` 是应用的标识。
+一个应用有自己的接口、定时任务、数据库模型、前端应用和动态脚本（flag 与各入口的 bootstrap）。代码里用 `fetch('http://<appKey>/...')` 调用接口，`<appKey>` 是应用的标识。
 
 在应用设置里选择依赖哪些其他应用。代码可以访问自身应用和所依赖应用的接口。
 
@@ -89,27 +89,34 @@ import { create } from 'lib/todos';
 ### 快照与多版本
 
 - 「快照」页可以手动创建快照：内容按 SHA-256 hash 存放在 `data/objects/`，快照不可变、可命名、可修改名称、可删除。
-- 共享模块、页面、接口、定时任务、脚本都会编译为 CJS 并按内容 hash 存入对象存储；快照清单记录入口 hash 与依赖图（`graph[模块hash][require 路径] -> 目标 hash`）。
+- 共享模块、页面、接口、定时任务、flag 与各类 bootstrap 都会编译为 CJS 并按内容 hash 存入对象存储；快照清单记录入口 hash 与依赖图（`graph[模块hash][require 路径] -> 目标 hash`）。
 - 当前配置自动形成一个「工作快照」；用户创建快照只是把当前工作快照的根 hash 固定下来并命名。
 - 运行时模块注册表以 hash 为 key。一次调用固定快照根 hash，嵌套 require 和嵌套 fetch 都按该快照树中的 hash 解析。在途调用持有模块 hash 引用，调用结束后按引用计数回收，注册表归零后移除模块对象。
 
 ### 动态脚本（元编程）
 
-每个应用在「脚本」页可编辑 3 个动态脚本：
+动态脚本编辑入口以图标放在各页「新建」按钮左侧：分发使用旗帜图标，引导使用引导图标；打开后以琥珀色提示样式区分，并显示警告。
 
-| 脚本 | 运行位置 | 作用 |
-| --- | --- | --- |
-| `flag` | 浏览器 / 后端运行时本地 | 入口执行时运行，输入求值上下文 `{ user, tenant, headers, appKey }`，返回快照名称 / 哈希 / id；返回 `latest` 使用最新工作配置 |
-| `frontend-bootstrap` | 浏览器 | 前端启动脚本，接收 `ctx`，可调用 `ctx.start()` / `ctx.loadPage()` / `ctx.load(hash)` / `ctx.mount()` 自定义启动 |
-| `server-bootstrap` | 后端运行时 | 入口执行前运行，接收 `(ctx, next)`，调用并返回 `next()` 执行接口 / 定时任务 / 模块入口 |
+- **分发**（应用级，接口页旗帜图标）：入口执行时运行，输入求值上下文 `{ user, tenant, headers, appKey }`，返回快照名称 / 哈希 / id；返回 `latest` 使用最新工作配置。接口网络层、定时任务执行和静态前端都会先运行 flag 选择快照。
+- **接口引导**（应用级共用一份，接口页引导图标）：入口函数，接收 `{ appKey, endpoints, db, log }`，其中每个接口配置包含 `{ id, name, config: { method, path }, metadata, handler }`；引导函数返回一个网络入口 `fetch(request)`。后端运行时按快照执行接口 bootstrap 得到 fetch 入口，外层再套 flag 分发层选择快照：
 
-flag 脚本随配置包下发在本地执行；脚本保存后通过订阅热更新，不重启。静态预览通过平台 SSE 自动刷新。
+```ts
+// 接口引导：返回 fetch
+export default function bootstrap(config: EndpointBootstrapConfig) {
+  return async function fetch(request: Request) {
+    // 匹配 config.endpoints，构造 ctx，调用 handler，返回 Response
+  };
+}
+```
 
-求值上下文来源：HTTP 请求头 `x-user` / `x-tenant`（或 `x-platform-user` / `x-platform-tenant`）；预览页的 `?user=&tenant=`；后台调试参数里的 `user` / `tenant` / `headers`。
+- **定时任务引导**（应用级共用一份，定时任务页引导图标）：入口函数，接收 `{ appKey, crons, events, db, log }`，其中每个任务配置包含 `{ id, name, config: { schedule, enabled }, metadata, handler }`；把任务注册到事件系统 `events.schedule(expression, handler)`。触发时 handler 会运行 flag 选择快照并执行对应任务入口。
+- **前端引导**（每个前端应用一份，页面页引导图标）：入口函数，接收 `{ app, frontend, snapshot, evalContext, pages, basename, load, loadPage }`，默认导出函数直接使用 `react` / `react-dom/client` / `react-router-dom` 组装路由并挂载应用。
+
+所有引导脚本都随快照按 hash 编译；脚本保存后通过订阅热更新，不重启运行时，静态预览通过平台 SSE 自动刷新。求值上下文来源：HTTP 请求头 `x-user` / `x-tenant`（或 `x-platform-user` / `x-platform-tenant`）；预览页的 `?user=&tenant=`；后台调试参数里的 `user` / `tenant` / `headers`。
 
 ### 运行时管理
 
-- 后端运行时：连接平台，拉取配置包与快照脚本，提供应用 HTTP 接口、定时调度、数据库访问，并接受平台转发的调试运行（接口 / 定时任务 / 共享模块）。
+- 后端运行时：连接平台，拉取配置包与快照脚本；按快照运行接口 bootstrap 组装 Hono 网络应用并由 flag 包一层，按工作快照运行定时任务 bootstrap 注册事件系统；提供数据库访问，并接受平台转发的调试运行（接口 / 定时任务 / 共享模块）。
 - 平台「运行时」页展示已连接后端运行时的应用、地址、工作快照与模块注册表引用计数。
 - 平台「部署」页可按应用自动生成 `docker-compose.yml` 与后端运行时环境变量配置。
 
@@ -121,11 +128,10 @@ flag 脚本随配置包下发在本地执行；脚本保存后通过订阅热更
 
 | 路径 | 作用 |
 | --- | --- |
-| `/admin/apps/:appKey/endpoints` | 接口列表与编辑、调试运行 |
-| `/admin/apps/:appKey/crons` | 定时任务与手动运行 |
+| `/admin/apps/:appKey/endpoints` | 接口列表与编辑、调试运行、分发与接口引导（应用级共用） |
+| `/admin/apps/:appKey/crons` | 定时任务、手动运行与定时任务引导（应用级共用） |
 | `/admin/apps/:appKey/database` | 数据库（`?tab=schema` 为模型定义） |
-| `/admin/apps/:appKey/frontends/:frontendKey/pages` | 页面管理与静态预览 |
-| `/admin/apps/:appKey/scripts` | flag / 前端 bootstrap / 服务端 bootstrap 脚本 |
+| `/admin/apps/:appKey/frontends/:frontendKey/pages` | 页面管理、静态预览与前端引导 |
 | `/admin/code` | 共享代码 |
 | `/admin/snapshots` | 快照管理 |
 | `/admin/runtimes` | 已连接运行时 |

@@ -9,7 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { Camera, Clock, Code, Database, FileCode2, Rocket, Route as RouteIcon, Server } from 'lucide-react';
+import { Camera, Clock, Code, Database, Rocket, Route as RouteIcon, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { dataApi, errorText } from './api.ts';
 import type { PlatformRecord } from './types.ts';
@@ -17,7 +17,6 @@ import { RecordsView } from './components/RecordsView.tsx';
 import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
 import { TypesView } from './components/TypesView.tsx';
-import { ScriptsView } from './components/ScriptsView.tsx';
 import { SnapshotsView } from './components/SnapshotsView.tsx';
 import { RuntimesView } from './components/RuntimesView.tsx';
 import { DeployView } from './components/DeployView.tsx';
@@ -36,7 +35,6 @@ const APP_NAV: NavItem[] = [
   { key: 'endpoints', label: '接口', icon: RouteIcon },
   { key: 'crons', label: '定时任务', icon: Clock },
   { key: 'database', label: '数据库', icon: Database },
-  { key: 'scripts', label: '脚本', icon: FileCode2 },
 ];
 
 const RECORD_BASE: Record<'page' | 'endpoint' | 'cron', string> = {
@@ -122,21 +120,6 @@ function DatabaseRoute({
   return <DatabaseView records={records} reload={reload} notify={notify} />;
 }
 
-function ScriptsRoute({
-  records,
-  reload,
-  notify,
-}: {
-  records: PlatformRecord[];
-  reload: () => Promise<void>;
-  notify: (message: string, kind?: 'ok' | 'error') => void;
-}) {
-  const { appKey = '' } = useParams();
-  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
-  if (!app) return <Navigate to="/" replace />;
-  return <ScriptsView appKey={appKey} records={records} reload={reload} notify={notify} />;
-}
-
 interface ToastState {
   id: number;
   message: string;
@@ -159,7 +142,7 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
     [records],
   );
   const appRouteMatch = location.pathname.match(
-    /\/apps\/([^/]+)\/(frontends|endpoints|crons|database|scripts)(?:\/|$)/,
+    /\/apps\/([^/]+)\/(frontends|endpoints|crons|database)(?:\/|$)/,
   );
   const routeAppKey = appRouteMatch ? decodeURIComponent(appRouteMatch[1]) : null;
   const routeAppValid = routeAppKey && apps.some((app) => app.name === routeAppKey) ? routeAppKey : null;
@@ -277,7 +260,6 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
               path="apps/:appKey/crons/:id"
               element={<RecordsRoute type="cron" records={records} reload={reload} notify={notify} />}
             />
-            <Route path="apps/:appKey/scripts" element={<ScriptsRoute records={records} reload={reload} notify={notify} />} />
             <Route
               path="apps/:appKey/database"
               element={<DatabaseRoute records={records} reload={reload} notify={notify} />}

@@ -1,4 +1,3 @@
-import { createAppContext } from './app.tsx';
 import { createHashLoader, runtimeExports } from './loader.ts';
 import type { BootstrapData, CodeObject } from './types.ts';
 import './styles.css';
@@ -166,7 +165,7 @@ async function main(): Promise<void> {
         title: page.title,
         entry: page.entry,
       })),
-      bootstrapHash: appManifest.scripts.frontendBootstrap,
+      bootstrapHash: frontend.bootstrap,
       objects: selected.objects,
       graph: manifest.graph,
     };
@@ -175,11 +174,27 @@ async function main(): Promise<void> {
     installFetchBridge(evalContext, allowedTargets);
 
     const loader = createHashLoader(data, runtimeExports);
-    const { ctx } = createAppContext(data, loader, { basename });
+    const frontendConfig = {
+      app: data.app,
+      frontend: data.frontend,
+      snapshot: data.snapshot,
+      evalContext: data.evalContext,
+      pages: data.pages,
+      basename,
+      load: (hash: string) => loader.load(hash),
+      loadPage: (pageOrRef: any) => {
+        const page =
+          typeof pageOrRef === 'string'
+            ? data.pages.find((item) => item.id === pageOrRef || item.entry === pageOrRef)
+            : pageOrRef;
+        if (!page) throw new Error(`找不到页面: ${String(pageOrRef)}`);
+        return loader.loadComponent(page.entry, `页面「${page.route || page.id}」`);
+      },
+    };
     const bootstrapExports = loader.load(data.bootstrapHash);
     const fn = pickFunction(bootstrapExports);
     if (!fn) throw new Error('前端 bootstrap 脚本未导出函数');
-    await fn.call(bootstrapExports, ctx);
+    await fn.call(bootstrapExports, frontendConfig);
 
     try {
       const events = new EventSource('/__platform/events');

@@ -3,11 +3,12 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import * as cron from 'node-cron';
 import { PlatformError } from './types.ts';
+import { defaultBootstrapFor } from './scripts.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
 export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model', 'script'];
 export const APP_RECORD_TYPES: RecordType[] = ['frontend', 'page', 'endpoint', 'cron', 'model', 'script'];
-export const SCRIPT_NAMES = ['flag', 'frontend-bootstrap', 'server-bootstrap'];
+export const SCRIPT_NAMES = ['flag', 'endpoint-bootstrap', 'cron-bootstrap'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
@@ -105,6 +106,12 @@ export class Store {
     const selfId = existing?.id ?? '';
 
     const normalized = this.validateByType(type, rawName, config, code, selfId, appKeyInput, frontendInput, existing);
+    const bootstrap =
+      type === 'frontend'
+        ? typeof input.bootstrap === 'string'
+          ? input.bootstrap
+          : existing?.bootstrap || defaultBootstrapFor(type)
+        : undefined;
 
     const record: PlatformRecord = {
       id,
@@ -112,6 +119,7 @@ export class Store {
       name: normalized.name,
       config: normalized.config,
       code: normalized.code,
+      ...(bootstrap !== undefined ? { bootstrap } : {}),
       ...(normalized.appKey !== undefined ? { appKey: normalized.appKey } : {}),
       ...(normalized.frontend !== undefined ? { frontend: normalized.frontend } : {}),
       createdAt: existing?.createdAt ?? Date.now(),

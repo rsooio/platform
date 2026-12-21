@@ -6,6 +6,7 @@ export interface PlatformRecord {
   name: string;
   config: Record<string, any>;
   code: string;
+  bootstrap?: string;
   appKey?: string;
   frontend?: string;
   createdAt: number;
@@ -18,6 +19,7 @@ export interface RecordDraft {
   name?: string;
   config: Record<string, any>;
   code: string;
+  bootstrap?: string;
   appKey?: string;
   frontend?: string;
 }
