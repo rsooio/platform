@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/package",
+  "name": "@platform/evaluate",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-vm-modules src/main.ts"
+  },
+  "dependencies": {
+    "@jspm/generator": "^2.19.1"
+  }
+}
