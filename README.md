@@ -1,6 +1,6 @@
 # Platform
 
-配置中心平台。在后台配置应用——接口、定时任务、数据库、前端页面，以及跨应用复用的共享代码；外部运行时从平台拉取配置包、读写数据来运行应用。
+配置中心平台 + 独立前后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照，运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行。
 
 ## 快速开始
 
@@ -9,16 +9,25 @@
 ```bash
 npm install
 npm run build
-npm start
+npm start                # 平台配置中心，默认 http://127.0.0.1:3000
 ```
 
-打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：一个前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库和共享代码。配置数据存在 `data/store.json` 与 `data/db.json`。
+另开终端启动运行时（平台内不再提供预览/调试执行，必须连接运行时）：
+
+```bash
+PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 后端运行时 :4100
+PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:frontend  # 前端运行时 :4200
+```
+
+打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库、共享代码和 3 个动态脚本。配置数据存在 `data/`。
+
+运行时环境变量：`PLATFORM_URL`、`APP_KEY`、`HOST`、`PORT`、`PUBLIC_URL`（可选）、`RUNTIME_ID`（可选）。
 
 ## 使用方式
 
 ### 应用
 
-一个应用有自己的接口、定时任务、数据库模型和若干前端应用。代码里用 `fetch('http://<appKey>/...')` 调用接口，`<appKey>` 是应用的标识。
+一个应用有自己的接口、定时任务、数据库模型、前端应用和动态脚本。代码里用 `fetch('http://<appKey>/...')` 调用接口，`<appKey>` 是应用的标识。
 
 在应用设置里选择依赖哪些其他应用。代码可以访问自身应用和所依赖应用的接口。
 
@@ -33,9 +42,9 @@ export default async (ctx: EndpointContext) => {
 };
 ```
 
-接口的 `ctx` 提供 `method / path / params / query / body / headers / db / log`，定时任务的 `ctx` 为 `trigger / job / db / log`。返回值按 JSON 输出，返回 `undefined` 输出 204，抛出的错误带 `status` 属性时作为 HTTP 状态码。
+接口 `ctx` 提供 `method / path / params / query / body / headers / db / log`，定时任务 `ctx` 为 `trigger / job / db / log`。返回值按 JSON 输出，返回 `undefined` 输出 204，抛出的错误带 `status` 属性时作为 HTTP 状态码。
 
-在后台的运行面板填入 `ctx` JSON 可以执行一次接口；定时任务可以「立即运行」一次，日常调度由外部运行时负责。
+后台「运行 / 立即运行」会把调试请求转发给已连接的后端运行时执行；未连接后端运行时会报错。定时任务由后端运行时按调度自动执行。
 
 ### 前端应用与页面
 
@@ -53,7 +62,7 @@ export default function Todos() {
 }
 ```
 
-保存后在后台直接预览页面，预览地址为 `/__preview/<appKey>/<frontendKey><route>`。页面里访问 `http(s)://<appKey>/...` 的 `fetch` 由预览环境按所属应用的依赖执行。
+预览必须连接前端运行时。点击后台「预览」后，iframe 连接前端运行时的 `/__preview/<appKey>/<frontendKey><route>`，可填用户 / 租户作为 flag 求值上下文。页面里访问 `http(s)://<appKey>/...` 的 `fetch` 由前端运行时转发到对应应用的后端运行时，并按快照依赖关系校验。
 
 ### 数据库
 
@@ -65,7 +74,7 @@ const todos = db.model('todos');
 todos.list(); todos.get(id); todos.create({ text: 'x' }); todos.update(id, { done: true }); todos.remove(id); todos.count();
 ```
 
-写入按模型字段校验类型与必填，`id`、`createdAt`、`updatedAt` 自动维护。
+写入按模型字段校验类型与必填，`id`、`createdAt`、`updatedAt` 自动维护。外部运行时通过平台 `/__data` 接口同步读写数据。
 
 ### 共享代码
 
@@ -78,6 +87,34 @@ import { create } from 'lib/todos';
 
 共享文件之间可以用相对路径导入。接口和定时任务里，`db` 指向自己所属应用的数据。
 
+### 快照与多版本
+
+- 「快照」页可以手动创建快照：内容按 SHA-256 hash 存放在 `data/objects/`，快照不可变、可命名、可修改名称、可删除。
+- 共享模块、页面、接口、定时任务、脚本都会编译为 CJS 并按内容 hash 存入对象存储；快照清单记录入口 hash 与依赖图（`graph[模块hash][require 路径] -> 目标 hash`）。
+- 当前配置自动形成一个「工作快照」；用户创建快照只是为当前工作快照的根 hash 命名固定下来。
+- 运行时模块注册表以 hash 为 key。一次调用固定快照根 hash，嵌套 require 和嵌套 fetch 都按该快照树中的 hash 解析。在途调用持有模块 hash 引用，调用结束后按引用计数回收，注册表归零后移除模块对象。
+
+### 动态脚本（元编程）
+
+每个应用在「脚本」页可编辑 3 个动态脚本：
+
+| 脚本 | 运行位置 | 作用 |
+| --- | --- | --- |
+| `flag` | 运行时本地 | 入口执行时运行，输入求值上下文 `{ user, tenant, headers, appKey }`，返回快照名称 / 哈希 / id；返回 `latest` 使用最新工作配置 |
+| `frontend-bootstrap` | 浏览器 | 前端启动脚本，接收 `ctx`，可调用 `ctx.start()` / `ctx.loadPage()` / `ctx.load(hash)` / `ctx.mount()` 自定义启动 |
+| `server-bootstrap` | 后端运行时 | 入口执行前运行，接收 `(ctx, next)`，调用并返回 `next()` 执行接口 / 定时任务 / 模块入口 |
+
+flag 脚本随配置包下发，运行时本地执行；脚本保存后通过 WebSocket 订阅广播热更新，不重启运行时。前端预览也会通过 SSE 自动刷新。
+
+求值上下文来源：HTTP 请求头 `x-user` / `x-tenant`（或 `x-platform-user` / `x-platform-tenant`）；预览页的 `?user=&tenant=`；后台调试参数里的 `user` / `tenant` / `headers`。
+
+### 运行时管理
+
+- 后端运行时：连接平台，拉取配置包与快照脚本，提供应用 HTTP 接口、定时调度、数据库访问，并接受平台转发的调试运行（接口 / 定时任务 / 共享模块）。
+- 前端运行时：连接平台，提供预览页面与浏览器壳；执行 flag 脚本选择快照，下发页面入口 hash、依赖图、模块对象和前端 bootstrap 脚本；代理页面 `fetch` 到后端运行时。
+- 平台「运行时」页展示已连接运行时的类型、应用、地址、工作快照与模块注册表引用计数。
+- 平台「部署」页可按应用自动生成 `docker-compose.yml`、后端运行时与前端运行时环境变量配置。
+
 ### 代码约定
 
 代码用 ESM 写（`import` / `export`），编译时去掉类型标注、不做类型检查。运行环境不提供 Node 内置模块和 npm 包。
@@ -86,34 +123,28 @@ import { create } from 'lib/todos';
 
 | 路径 | 作用 |
 | --- | --- |
-| `/admin/apps/:appKey/endpoints` | 接口列表与编辑 |
-| `/admin/apps/:appKey/crons` | 定时任务 |
+| `/admin/apps/:appKey/endpoints` | 接口列表与编辑、调试运行 |
+| `/admin/apps/:appKey/crons` | 定时任务与手动运行 |
 | `/admin/apps/:appKey/database` | 数据库（`?tab=schema` 为模型定义） |
-| `/admin/apps/:appKey/frontends/:frontendKey/pages` | 页面管理与预览 |
+| `/admin/apps/:appKey/frontends/:frontendKey/pages` | 页面管理与运行时预览 |
+| `/admin/apps/:appKey/scripts` | flag / 前端 bootstrap / 服务端 bootstrap 脚本 |
 | `/admin/code` | 共享代码 |
+| `/admin/snapshots` | 快照管理 |
+| `/admin/runtimes` | 已连接运行时 |
+| `/admin/deploy` | 自动生成部署配置 |
 | `/admin/types` | 平台类型声明 |
-
-顶栏切换应用、新建前端应用并进入对应视图。
 
 ## 对外接口
 
-外部运行时通过以下接口运行应用。
+**平台配置包与快照**（运行时启动和订阅时使用）
 
-**配置包** `GET /__platform/config/:appKey`
-
-```json
-{
-  "app": { "key": "demo", "title": "示例应用", "dependencies": [] },
-  "frontends": [{ "key": "web", "name": "web", "title": "示例前端", "pages": [{ "id": "…", "name": "/", "config": { "route": "/", "title": "首页" }, "code": "…", "compiled": "…" }] }],
-  "endpoints": [{ "id": "…", "name": "GET /api/hello", "config": { "method": "GET", "path": "/api/hello" }, "code": "…", "compiled": "…" }],
-  "crons": [],
-  "models": [{ "id": "…", "name": "todos", "config": { "fields": [] } }],
-  "modules": [{ "name": "components/Badge.tsx", "code": "…", "compiled": "…" }],
-  "dependencies": [{ "app": { "key": "other-app", "title": "其他应用", "dependencies": [] }, "endpoints": [], "crons": [], "models": [] }]
-}
-```
-
-`code` 是源码，`compiled` 是编译后的 CJS；`modules` 是全部共享代码；`dependencies` 递归展开依赖应用，每个只出现一次。
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/__platform/runtime/package/:appKey` | 应用配置包：`workingRoot`、脚本 hash、快照列表 |
+| GET | `/__platform/runtime/snapshots/:hash` | 快照清单与全部编译后脚本对象 `{ hash, manifest, objects }` |
+| WS | `/__platform/runtime/ws?appKey=&kind=backend\|frontend&id=&url=` | 运行时连接；平台推送 `{ type: 'package', package }`，转发 `{ type: 'rpc', id, method, params }` |
+| GET | `/__platform/runtimes` | 已连接运行时列表（含模块注册表统计） |
+| POST | `/__platform/exec` | 后台调试：转发给后端运行时执行 |
 
 **数据 API**
 
@@ -125,14 +156,23 @@ import { create } from 'lib/todos';
 | PATCH | `/__data/:appKey/:model/:id` | 局部更新，返回 `{ row }` |
 | DELETE | `/__data/:appKey/:model/:id` | 删除，返回 `{ ok: true }` |
 
-外部运行时把 `http(s)://<appKey>/...` 解析为对应应用的服务地址，并按配置包里的依赖关系放行请求。后台自身的 `/__platform/*` 接口见 `packages/runtime/src/server.ts`。
+**前端运行时**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/__preview/:appKey/:frontendKey/*` | 预览页面 shell |
+| GET | `/__runtime/bootstrap` | 执行 flag 脚本并返回快照页面、模块对象、bootstrap 脚本 |
+| ALL | `/__runtime/fetch/:targetAppKey/*` | 转发页面 `fetch` 到后端运行时 |
+| GET | `/__runtime/events` | SSE 订阅配置变更 |
 
 ## 开发
 
 ```bash
 npm run typecheck
 npm run build       # 修改 packages/client 或 packages/admin 后需重新构建
-npm start           # 修改配置数据即时生效
+npm start           # 修改配置数据即时生效并推送给已连接运行时
+npm run start:runtime
+npm run start:frontend
 ```
 
 默认监听 `127.0.0.1`。

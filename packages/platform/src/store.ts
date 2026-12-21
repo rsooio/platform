@@ -5,8 +5,9 @@ import * as cron from 'node-cron';
 import { PlatformError } from './types.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
-export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model'];
-export const APP_RECORD_TYPES: RecordType[] = ['frontend', 'page', 'endpoint', 'cron', 'model'];
+export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model', 'script'];
+export const APP_RECORD_TYPES: RecordType[] = ['frontend', 'page', 'endpoint', 'cron', 'model', 'script'];
+export const SCRIPT_NAMES = ['flag', 'frontend-bootstrap', 'server-bootstrap'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 export const MODEL_FIELD_TYPES = ['string', 'text', 'number', 'boolean', 'date', 'json'];
 export const RESERVED_FROM_FIELDS = ['id', 'createdAt', 'updatedAt'];
@@ -155,6 +156,7 @@ export class Store {
     const rec = this.records.get(id);
     if (!rec) fail('记录不存在', 404);
     if (rec.type === 'app') fail('应用不可删除', 400);
+    if (rec.type === 'script') fail('内置脚本不可删除', 400);
     if (rec.type === 'frontend') {
       for (const other of [...this.records.values()]) {
         if (other.type === 'page' && other.appKey === rec.appKey && other.frontend === rec.name) {
@@ -266,6 +268,17 @@ export class Store {
         code: '',
         appKey,
       };
+    }
+
+    if (type === 'script') {
+      const name = rawName;
+      if (!SCRIPT_NAMES.includes(name)) fail(`未知脚本: ${name || '(空)'}`);
+      for (const rec of this.records.values()) {
+        if (rec.type === 'script' && rec.appKey === appKey && rec.id !== selfId && rec.name === name) {
+          fail(`脚本已存在: ${name}`, 409);
+        }
+      }
+      return { name, config: {}, code, appKey };
     }
 
     if (type === 'model') {

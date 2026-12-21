@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { createRoot } from 'react-dom/client';
+import * as RouterDOM from 'react-router-dom';
 import {
   Link,
   RouterProvider,
@@ -8,8 +8,10 @@ import {
   useRouteError,
 } from 'react-router-dom';
 import type { RouteObject } from 'react-router-dom';
-import { createLoader, runtimeExports } from './loader.ts';
-import type { BootstrapData } from './types.ts';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import type { HashLoader } from './loader.ts';
+import type { BootstrapData, PageData } from './types.ts';
 
 function PageShell({ title, appName, children }: { title?: string; appName: string; children: React.ReactNode }) {
   React.useEffect(() => {
@@ -56,34 +58,85 @@ function NotFound() {
   );
 }
 
-/**
- * 把一份 BootstrapData 组装成 React 应用：
- * 注册页面与共享代码模块 -> 生成路由表 -> 渲染。
- */
-export function startApp(data: BootstrapData, options: { basename?: string } = {}): void {
-  const loader = createLoader(data, runtimeExports);
-  const appName = data.app?.title || data.app?.name || 'Platform';
+export interface StartOptions {
+  basename?: string;
+  pages?: PageData[];
+}
 
-  const routes: RouteObject[] = data.pages.map((page) => {
-    const routePath = page.config.route || '/';
-    let element: React.ReactNode;
-    try {
-      const Page = loader.getPage(page.id);
-      element = (
-        <PageShell title={page.config.title} appName={appName}>
-          <Page />
-        </PageShell>
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      element = <PageLoadError name={page.config.route || page.id} message={message} />;
-    }
-    return { path: routePath, element, errorElement: <RouteError /> };
-  });
-  routes.push({ path: '*', element: <NotFound /> });
+export interface FrontendBootstrapContext {
+  app: BootstrapData['app'];
+  frontend: BootstrapData['frontend'];
+  snapshot: string;
+  evalContext: BootstrapData['evalContext'];
+  pages: PageData[];
+  load(hash: string): any;
+  loadPage(ref: string | PageData): React.ComponentType<any>;
+  start(options?: StartOptions): Root;
+  mount(element: React.ReactNode): Root;
+  React: typeof React;
+  RouterDOM: typeof RouterDOM;
+  h: typeof React.createElement;
+}
 
-  const router = options.basename
-    ? createBrowserRouter(routes, { basename: options.basename })
-    : createBrowserRouter(routes);
-  createRoot(document.getElementById('app')!).render(<RouterProvider router={router} />);
+export function createAppContext(
+  data: BootstrapData,
+  loader: HashLoader,
+  options: { basename: string },
+): { ctx: FrontendBootstrapContext; start: (opts?: StartOptions) => Root; mount: (el: React.ReactNode) => Root } {
+  const appName = data.app?.title || data.app?.key || 'Platform';
+
+  const render = (element: React.ReactNode): Root => {
+    const container = document.getElementById('app');
+    if (!container) throw new Error('找不到挂载节点 #app');
+    container.innerHTML = '';
+    const root = createRoot(container);
+    root.render(element);
+    return root;
+  };
+
+  const start = (startOptions: StartOptions = {}): Root => {
+    const pages = startOptions.pages ?? data.pages;
+    const routes: RouteObject[] = pages.map((page) => {
+      let element: React.ReactNode;
+      try {
+        const Page = loader.loadComponent(page.entry, `页面「${page.route || page.id}」`);
+        element = (
+          <PageShell title={page.title} appName={appName}>
+            <Page />
+          </PageShell>
+        );
+      } catch (err) {
+        element = <PageLoadError name={page.route || page.id} message={err instanceof Error ? err.message : String(err)} />;
+      }
+      return { path: page.route || '/', element, errorElement: <RouteError /> };
+    });
+    routes.push({ path: '*', element: <NotFound /> });
+    const basename = startOptions.basename ?? options.basename;
+    const router = basename ? createBrowserRouter(routes, { basename }) : createBrowserRouter(routes);
+    return render(<RouterProvider router={router} />);
+  };
+
+  const mount = (element: React.ReactNode): Root => render(element);
+
+  const ctx: FrontendBootstrapContext = {
+    app: data.app,
+    frontend: data.frontend,
+    snapshot: data.snapshot,
+    evalContext: data.evalContext,
+    pages: data.pages,
+    load: (hash: string) => loader.load(hash),
+    loadPage: (ref: string | PageData) => {
+      const page =
+        typeof ref === 'string' ? data.pages.find((item) => item.id === ref || item.entry === ref) : ref;
+      if (!page) throw new Error(`找不到页面: ${String(ref)}`);
+      return loader.loadComponent(page.entry, `页面「${page.route || page.id}」`);
+    },
+    start,
+    mount,
+    React,
+    RouterDOM,
+    h: React.createElement,
+  };
+
+  return { ctx, start, mount };
 }

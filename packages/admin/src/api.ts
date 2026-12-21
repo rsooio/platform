@@ -1,4 +1,13 @@
-import type { JobState, PlatformRecord, RecordDraft, Row, RunResult } from './types.ts';
+import type {
+  DeployConfig,
+  JobState,
+  PlatformRecord,
+  RecordDraft,
+  Row,
+  RunResult,
+  RuntimeInfo,
+  SnapshotMeta,
+} from './types.ts';
 
 const BASE = '/__platform';
 
@@ -38,13 +47,45 @@ export const dataApi = {
   remove: (id: string) => request<{ ok: true }>(`/data/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
+function exec(body: Record<string, unknown>): Promise<RunResult> {
+  return request<RunResult>('/exec', { method: 'POST', body });
+}
+
 export const runApi = {
   run: (file: string, handler: string, ctx: Record<string, unknown>, appKey?: string) =>
-    request<RunResult>('/run', { method: 'POST', body: { file, handler, ctx, ...(appKey ? { appKey } : {}) } }),
+    exec({ kind: 'module', file, handler, ctx, ...(appKey ? { appKey } : {}) }),
   runRecord: (recordId: string, ctx: Record<string, unknown>) =>
-    request<RunResult>('/run', { method: 'POST', body: { recordId, ctx } }),
+    exec({ kind: 'endpoint', recordId, ctx }),
   crons: async (): Promise<JobState[]> => (await request<{ jobs: JobState[] }>('/crons')).jobs,
-  runCron: (id: string) => request<RunResult>(`/crons/${encodeURIComponent(id)}/run`, { method: 'POST', body: {} }),
+  runCron: (id: string) => exec({ kind: 'cron', recordId: id, ctx: {} }),
+};
+
+export const snapshotApi = {
+  list: () => request<{ snapshots: SnapshotMeta[]; workingRoot: string }>('/snapshots'),
+  create: (input: { name?: string; message?: string }) =>
+    request<{ snapshot: SnapshotMeta }>('/snapshots', { method: 'POST', body: input }),
+  rename: (id: string, name: string) =>
+    request<{ snapshot: SnapshotMeta }>(`/snapshots/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } }),
+  remove: (id: string) => request<{ ok: true }>(`/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};
+
+export const runtimeApi = {
+  list: async (filter: { kind?: string; appKey?: string } = {}): Promise<RuntimeInfo[]> => {
+    const params = new URLSearchParams();
+    if (filter.kind) params.set('kind', filter.kind);
+    if (filter.appKey) params.set('appKey', filter.appKey);
+    const query = params.toString();
+    return (await request<{ runtimes: RuntimeInfo[] }>(`/runtimes${query ? `?${query}` : ''}`)).runtimes;
+  },
+};
+
+export const deployApi = {
+  get: (appKey: string, params: { platformUrl?: string; runtimeUrl?: string; frontendUrl?: string } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+    const suffix = query.toString();
+    return request<DeployConfig>(`/deploy/${encodeURIComponent(appKey)}${suffix ? `?${suffix}` : ''}`);
+  },
 };
 
 export const dbApi = {

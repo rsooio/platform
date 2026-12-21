@@ -163,8 +163,16 @@ export function CodeView({ records, reload, notify }: CodeViewProps) {
   const [runCtxText, setRunCtxText] = useState(DEFAULT_CTX);
   const [runAppKey, setRunAppKey] = useState('');
   const [output, setOutput] = useState('');
+  const defaultedAppRef = useRef(false);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
+
+  useEffect(() => {
+    if (!defaultedAppRef.current && contextApps.length > 0) {
+      defaultedAppRef.current = true;
+      setRunAppKey(contextApps[0].name);
+    }
+  }, [contextApps]);
 
   const applySelection = (rec: PlatformRecord) => {
     const next: FileDraft = { id: rec.id, name: rec.name, code: rec.code };

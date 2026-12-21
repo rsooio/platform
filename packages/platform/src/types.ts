@@ -1,4 +1,4 @@
-export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model';
+export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model' | 'script';
 
 export interface PlatformRecord {
   id: string;

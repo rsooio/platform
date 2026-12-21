@@ -9,7 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { Clock, Code, Database, Route as RouteIcon } from 'lucide-react';
+import { Camera, Clock, Code, Database, FileCode2, Rocket, Route as RouteIcon, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { dataApi, errorText } from './api.ts';
 import type { PlatformRecord } from './types.ts';
@@ -17,6 +17,10 @@ import { RecordsView } from './components/RecordsView.tsx';
 import { CodeView } from './components/CodeView.tsx';
 import { DatabaseView } from './components/DatabaseView.tsx';
 import { TypesView } from './components/TypesView.tsx';
+import { ScriptsView } from './components/ScriptsView.tsx';
+import { SnapshotsView } from './components/SnapshotsView.tsx';
+import { RuntimesView } from './components/RuntimesView.tsx';
+import { DeployView } from './components/DeployView.tsx';
 import { FrontendSwitcher } from './components/FrontendSwitcher.tsx';
 import { AppSwitcher } from './components/AppSwitcher.tsx';
 import { cx } from './ui.tsx';
@@ -32,6 +36,7 @@ const APP_NAV: NavItem[] = [
   { key: 'endpoints', label: '接口', icon: RouteIcon },
   { key: 'crons', label: '定时任务', icon: Clock },
   { key: 'database', label: '数据库', icon: Database },
+  { key: 'scripts', label: '脚本', icon: FileCode2 },
 ];
 
 const RECORD_BASE: Record<'page' | 'endpoint' | 'cron', string> = {
@@ -117,6 +122,21 @@ function DatabaseRoute({
   return <DatabaseView records={records} reload={reload} notify={notify} />;
 }
 
+function ScriptsRoute({
+  records,
+  reload,
+  notify,
+}: {
+  records: PlatformRecord[];
+  reload: () => Promise<void>;
+  notify: (message: string, kind?: 'ok' | 'error') => void;
+}) {
+  const { appKey = '' } = useParams();
+  const app = records.find((rec) => rec.type === 'app' && rec.name === appKey);
+  if (!app) return <Navigate to="/" replace />;
+  return <ScriptsView appKey={appKey} records={records} reload={reload} notify={notify} />;
+}
+
 interface ToastState {
   id: number;
   message: string;
@@ -139,7 +159,7 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
     [records],
   );
   const appRouteMatch = location.pathname.match(
-    /\/apps\/([^/]+)\/(frontends|endpoints|crons|database)(?:\/|$)/,
+    /\/apps\/([^/]+)\/(frontends|endpoints|crons|database|scripts)(?:\/|$)/,
   );
   const routeAppKey = appRouteMatch ? decodeURIComponent(appRouteMatch[1]) : null;
   const routeAppValid = routeAppKey && apps.some((app) => app.name === routeAppKey) ? routeAppKey : null;
@@ -212,6 +232,15 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
           ) : null}
         </nav>
         <div className="ml-auto flex items-center gap-0.5">
+          <NavLink to="/snapshots" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
+            <Camera size={15} /> 快照
+          </NavLink>
+          <NavLink to="/runtimes" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
+            <Server size={15} /> 运行时
+          </NavLink>
+          <NavLink to="/deploy" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
+            <Rocket size={15} /> 部署
+          </NavLink>
           <NavLink to="/code" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
             <Code size={15} /> 代码
           </NavLink>
@@ -248,6 +277,7 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
               path="apps/:appKey/crons/:id"
               element={<RecordsRoute type="cron" records={records} reload={reload} notify={notify} />}
             />
+            <Route path="apps/:appKey/scripts" element={<ScriptsRoute records={records} reload={reload} notify={notify} />} />
             <Route
               path="apps/:appKey/database"
               element={<DatabaseRoute records={records} reload={reload} notify={notify} />}
@@ -256,6 +286,9 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
               path="apps/:appKey/database/:model"
               element={<DatabaseRoute records={records} reload={reload} notify={notify} />}
             />
+            <Route path="snapshots" element={<SnapshotsView notify={notify} />} />
+            <Route path="runtimes" element={<RuntimesView notify={notify} />} />
+            <Route path="deploy" element={<DeployView records={records} notify={notify} />} />
             <Route path="code" element={<CodeView records={records} reload={reload} notify={notify} />} />
             <Route path="code/*" element={<CodeView records={records} reload={reload} notify={notify} />} />
             <Route path="types" element={<TypesView />} />

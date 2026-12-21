@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, ExternalLink, Pencil, Play, Plus, RefreshCw, Save, Settings2, Trash2 } from 'lucide-react';
-import { dataApi, errorText, runApi } from '../api.ts';
-import type { JobState, PlatformRecord, RecordDraft } from '../types.ts';
+import { dataApi, errorText, runApi, runtimeApi } from '../api.ts';
+import type { JobState, PlatformRecord, RecordDraft, RuntimeInfo } from '../types.ts';
 import { CODE_TYPE_CONFIG, randomSuffix } from '../recordTypes.tsx';
 import type { CodeType, FieldDef } from '../recordTypes.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
@@ -172,7 +172,7 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
   const [runCtxText, setRunCtxText] = useState('{}');
   const [cronJobs, setCronJobs] = useState<JobState[]>([]);
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; config: Record<string, any> } | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewRuntime, setPreviewRuntime] = useState<RuntimeInfo | null>(null);
   const [frontendEditOpen, setFrontendEditOpen] = useState(false);
 
   const dirty = draft !== null && snapshotOf(draft) !== savedSnapshot;
@@ -330,11 +330,19 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
 
   const preview = async () => {
     if (!draft) return;
+    if (!frontendKey) return;
     const saved = await save(true);
     if (!saved) return;
-    setPreviewUrl(
-      `/__preview/${encodeURIComponent(appKey)}/${encodeURIComponent(frontendKey ?? '')}${saved.config.route}`,
-    );
+    try {
+      const runtimes = await runtimeApi.list({ kind: 'frontend', appKey });
+      if (runtimes.length === 0) {
+        notify(`未连接前端运行时，无法预览。请先启动前端运行时并连接应用 ${appKey}`, 'error');
+        return;
+      }
+      setPreviewRuntime(runtimes[runtimes.length - 1]);
+    } catch (err) {
+      notify(errorText(err), 'error');
+    }
   };
 
   const runEndpoint = async () => {
@@ -580,7 +588,16 @@ export function RecordsView({ type, appKey, frontendKey, records, reload, notify
         )}
       </div>
 
-      {previewUrl ? <PreviewOverlay url={previewUrl} onClose={() => setPreviewUrl(null)} /> : null}
+      {previewRuntime && draft ? (
+        <PreviewOverlay
+          runtimeUrl={previewRuntime.url}
+          runtimeLabel={`前端运行时 ${previewRuntime.id}`}
+          appKey={appKey}
+          frontendKey={frontendKey ?? ''}
+          route={String(draft.config.route ?? '/')}
+          onClose={() => setPreviewRuntime(null)}
+        />
+      ) : null}
 
       {frontendEditOpen && frontendRecord ? (
         <FrontendModal

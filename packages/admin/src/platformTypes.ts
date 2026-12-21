@@ -56,6 +56,50 @@ export const PLATFORM_TYPES = `declare module 'platform' {
   export type EndpointHandler = (ctx: EndpointContext) => any;
   export type CronHandler = (ctx: CronContext) => any;
 
+  export interface FlagContext {
+    user: string | null;
+    tenant: string | null;
+    headers: Record<string, string>;
+    appKey: string;
+    [key: string]: any;
+  }
+
+  export interface FrontendBootstrapContext {
+    app: { key: string; title?: string };
+    frontend: { key: string; title?: string };
+    snapshot: string;
+    evalContext: { user?: string | null; tenant?: string | null };
+    pages: Array<{ id: string; name: string; route: string; title?: string; entry: string }>;
+    load(hash: string): any;
+    loadPage(ref: any): any;
+    start(options?: { basename?: string; pages?: any[] }): any;
+    mount(element: any): any;
+    React: any;
+    RouterDOM: any;
+    h: any;
+  }
+
+  export interface ServerBootstrapContext {
+    appKey: string;
+    entry: 'endpoint' | 'cron' | 'module';
+    method: string;
+    path: string;
+    params: Record<string, string>;
+    query: Record<string, string>;
+    body: any;
+    headers: Record<string, string>;
+    user: string | null;
+    tenant: string | null;
+    evalContext: any;
+    snapshot: string;
+    db: Db;
+    log(...args: unknown[]): void;
+    trigger?: string;
+    job?: any;
+  }
+
+  export type ServerBootstrapNext = (overrides?: Record<string, any>) => Promise<any>;
+
 }
 
 type Row = import('platform').Row;
@@ -66,6 +110,10 @@ type CronJob = import('platform').CronJob;
 type CronContext = import('platform').CronContext;
 type EndpointHandler = import('platform').EndpointHandler;
 type CronHandler = import('platform').CronHandler;
+type FlagContext = import('platform').FlagContext;
+type FrontendBootstrapContext = import('platform').FrontendBootstrapContext;
+type ServerBootstrapContext = import('platform').ServerBootstrapContext;
+type ServerBootstrapNext = import('platform').ServerBootstrapNext;
 
 declare function require(id: string): any;
 declare const module: { exports: any };

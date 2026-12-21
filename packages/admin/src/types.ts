@@ -1,4 +1,4 @@
-export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model';
+export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model' | 'script';
 
 export interface PlatformRecord {
   id: string;
@@ -47,4 +47,31 @@ export interface Row {
   createdAt: number;
   updatedAt: number;
   [key: string]: any;
+}
+
+export interface SnapshotMeta {
+  id: string;
+  name: string;
+  message?: string;
+  hash: string;
+  createdAt: number;
+}
+
+export interface RuntimeInfo {
+  id: string;
+  appKey: string;
+  kind: 'backend' | 'frontend';
+  url: string;
+  connectedAt: number;
+  lastSeen: number;
+  stats: Record<string, any>;
+}
+
+export interface DeployConfig {
+  appKey: string;
+  config: {
+    runtimeEnv: string;
+    frontendEnv: string;
+    dockerCompose: string;
+  };
 }

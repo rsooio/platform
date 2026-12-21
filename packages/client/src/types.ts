@@ -1,4 +1,4 @@
-export interface CompiledModule {
+export interface CodeObject {
   name: string;
   code: string;
   error?: string;
@@ -6,17 +6,20 @@ export interface CompiledModule {
 
 export interface PageData {
   id: string;
-  config: {
-    route: string;
-    title?: string;
-  };
-  code: string;
-  error?: string;
+  name: string;
+  route: string;
+  title?: string;
+  entry: string;
 }
 
 export interface BootstrapData {
-  app: { name: string; title?: string };
-  frontend?: { key: string; title?: string };
+  app: { key: string; title?: string };
+  frontend: { key: string; title?: string };
+  snapshot: string;
+  workingRoot: string;
+  evalContext: { user?: string | null; tenant?: string | null };
   pages: PageData[];
-  modules: CompiledModule[];
+  bootstrapHash: string;
+  objects: Record<string, CodeObject>;
+  graph: Record<string, Record<string, string>>;
 }

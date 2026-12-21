@@ -1,5 +1,3 @@
 node_modules
 dist
-data/store.json
-data/db.json
-data/*.tmp
+data/*
