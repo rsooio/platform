@@ -9,7 +9,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { Camera, Clock, Code, Database, Rocket, Route as RouteIcon, Server } from 'lucide-react';
+import { Camera, Clock, Code, Database, FileCode2, Rocket, Route as RouteIcon, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { dataApi, errorText } from './api.ts';
 import type { PlatformRecord } from './types.ts';
@@ -20,10 +20,10 @@ import { TypesView } from './components/TypesView.tsx';
 import { SnapshotsView } from './components/SnapshotsView.tsx';
 import { RuntimesView } from './components/RuntimesView.tsx';
 import { DeployView } from './components/DeployView.tsx';
+import { SelfCodeView } from './components/SelfCodeView.tsx';
 import { FrontendSwitcher } from './components/FrontendSwitcher.tsx';
 import { AppSwitcher } from './components/AppSwitcher.tsx';
 import { cx } from './ui.tsx';
-import { setDefinitionNavigator, syncSharedModules } from './monaco.ts';
 
 interface NavItem {
   key: string;
@@ -135,7 +135,6 @@ interface ShellProps {
 }
 
 function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
-  const navigate = useNavigate();
   const location = useLocation();
   const apps = useMemo(
     () => records.filter((rec) => rec.type === 'app').sort((a, b) => a.name.localeCompare(b.name)),
@@ -170,20 +169,6 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
     routeAppValid ??
     (lastAppKey && apps.some((app) => app.name === lastAppKey) ? lastAppKey : apps[0]?.name ?? null);
   const activeApp = activeAppKey ? apps.find((app) => app.name === activeAppKey) ?? null : null;
-
-  useEffect(() => {
-    setDefinitionNavigator(({ path, line, column }) => {
-      const query = line ? `?line=${line}&column=${column ?? 1}` : '';
-      if (path.startsWith('__types__/')) {
-        navigate(`/types${query}`);
-        return true;
-      }
-      if (path.startsWith('__views__/') || path.includes('__editing__-')) return false;
-      navigate(`/code/${path}${query}`);
-      return true;
-    });
-    return () => setDefinitionNavigator(null);
-  }, [navigate]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
@@ -226,6 +211,9 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
           </NavLink>
           <NavLink to="/code" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
             <Code size={15} /> 代码
+          </NavLink>
+          <NavLink to="/self-code" className={({ isActive }) => cx(navBase, isActive ? navActive : navIdle)}>
+            <FileCode2 size={15} /> 平台代码
           </NavLink>
         </div>
       </header>
@@ -274,6 +262,7 @@ function Shell({ records, reload, notify, loaded, toast }: ShellProps) {
             <Route path="code" element={<CodeView records={records} reload={reload} notify={notify} />} />
             <Route path="code/*" element={<CodeView records={records} reload={reload} notify={notify} />} />
             <Route path="types" element={<TypesView />} />
+            <Route path="self-code" element={<SelfCodeView notify={notify} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         )}
@@ -323,12 +312,6 @@ export function App() {
   }, [reload, notify]);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
-  useEffect(() => {
-    syncSharedModules(
-      records.filter((rec) => rec.type === 'module').map((rec) => ({ name: rec.name, code: rec.code })),
-    );
-  }, [records]);
 
   return (
     <BrowserRouter basename="/admin">

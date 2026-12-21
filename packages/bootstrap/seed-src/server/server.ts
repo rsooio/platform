@@ -9,6 +9,7 @@ import { ensureApps, seedDb, seedStore } from './seed.ts';
 import { ensureAppScripts, ensureBootstraps } from './scripts.ts';
 import { SnapshotService } from './snapshot.ts';
 import { RuntimeHub } from './runtimes.ts';
+import { SelfCodeService } from './selfcode.ts';
 import { PlatformError, errorMessage, errorStatus } from './types.ts';
 import type { RecordType } from './types.ts';
 
@@ -16,7 +17,6 @@ export interface PlatformOptions {
   port?: number;
   host?: string;
   dataDir?: string;
-  adminDist?: string;
   clientDist?: string;
 }
 
@@ -95,12 +95,11 @@ async function readBodyOptional(c: Context): Promise<unknown> {
 export async function startPlatform(options: PlatformOptions = {}) {
   const port = options.port ?? Number(process.env.PORT || 3000);
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
-  const dataDir = options.dataDir ?? process.env.DATA_DIR ?? path.resolve(import.meta.dirname, '../../../data');
-  const adminDist = options.adminDist ?? path.resolve(import.meta.dirname, '../../admin/dist');
-  const clientDist = options.clientDist ?? path.resolve(import.meta.dirname, '../../client/dist');
+  const dataDir = options.dataDir ?? process.env.DATA_DIR ?? path.resolve(process.cwd(), 'data');
+  const clientDist = options.clientDist ?? path.resolve(process.cwd(), 'packages/client/dist');
 
   const store = new Store(path.join(dataDir, 'store.json'));
-  if (store.list().length === 0) seedStore(store);
+  if (store.list('app').length === 0) seedStore(store);
   ensureApps(store);
   ensureAppScripts(store);
   ensureBootstraps(store);
@@ -110,6 +109,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
   const snapshots = new SnapshotService(store, dataDir);
   snapshots.refreshWorking();
   const hub = new RuntimeHub(snapshots);
+  const selfcode = new SelfCodeService(store, dataDir);
 
   const sseClients = new Set<(data: { version: string }) => void>();
   const eventsVersion = () => {
@@ -149,7 +149,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
   // ---------- 数据中心 ----------
   app.get('/__platform/data', (c) => {
     const type = c.req.query('type') as RecordType | undefined;
-    return c.json({ records: store.list(type || undefined) });
+    return c.json({ records: store.list(type || undefined).filter((rec) => rec.type !== 'platform') });
   });
 
   app.post('/__platform/data', async (c) => {
@@ -381,16 +381,33 @@ export async function startPlatform(options: PlatformOptions = {}) {
     return c.json({ ok: true });
   });
 
-  // ---------- 管理后台 ----------
-  app.get('/admin', (c) => serveIndex(c, adminDist));
-  app.get('/admin/*', async (c) => {
-    const rel = c.req.path.slice('/admin/'.length);
-    if (rel) {
-      const file = await loadStatic(adminDist, rel);
-      if (file) return fileResponse(c, file);
-    }
-    return serveIndex(c, adminDist);
+  // ---------- 平台自身代码 ----------
+  app.get('/__platform/self-code', (c) =>
+    c.json({
+      files: selfcode.files(),
+      snapshot: selfcode.snapshot(),
+    }),
+  );
+
+  app.post('/__platform/self-code', async (c) => {
+    const payload = (await readBodyOptional(c)) as any;
+    if (!payload || typeof payload.name !== 'string') throw new PlatformError(400, '缺少 name');
+    const result = await selfcode.save(payload.name, typeof payload.code === 'string' ? payload.code : '');
+    return c.json(result);
   });
+
+  app.post('/__platform/self-code/rebuild', async (c) => c.json(await selfcode.rebuild()));
+
+  // ---------- 管理后台（动态 ESM + import map，无本地构建产物） ----------
+  app.get('/admin', (c) => c.html(selfcode.adminHtml()));
+  app.get('/admin/', (c) => c.html(selfcode.adminHtml()));
+  app.get('/admin/app.js', (c) =>
+    c.body(selfcode.adminCode(), 200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-cache',
+    }),
+  );
+  app.get('/admin/*', (c) => c.html(selfcode.adminHtml()));
 
   // ---------- 前端静态包与预览 shell（平台不再执行用户代码） ----------
   app.get('/assets/*', async (c) => {
@@ -425,6 +442,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
     db,
     snapshots,
     hub,
+    selfcode,
     close: () => {
       hub.close();
       server.close();

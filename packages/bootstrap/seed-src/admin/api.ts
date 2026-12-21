@@ -1,7 +1,9 @@
 import type {
   DeployConfig,
   JobState,
+  PlatformCodeFile,
   PlatformRecord,
+  PlatformSnapshotInfo,
   RecordDraft,
   Row,
   RunResult,
@@ -103,4 +105,16 @@ export const dbApi = {
       `/db/${encodeURIComponent(appKey)}/${encodeURIComponent(model)}/rows/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
+};
+
+export const selfCodeApi = {
+  list: () =>
+    request<{ files: PlatformCodeFile[]; snapshot: PlatformSnapshotInfo }>('/self-code'),
+  save: (name: string, code: string) =>
+    request<{ record: PlatformCodeFile; snapshot: PlatformSnapshotInfo }>('/self-code', {
+      method: 'POST',
+      body: { name, code },
+    }),
+  rebuild: () =>
+    request<{ snapshot: PlatformSnapshotInfo }>('/self-code/rebuild', { method: 'POST' }),
 };

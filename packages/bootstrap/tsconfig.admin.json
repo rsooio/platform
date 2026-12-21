@@ -9,8 +9,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "verbatimModuleSyntax": true,
-    "types": ["vite/client"]
+    "verbatimModuleSyntax": true
   },
-  "include": ["src"]
+  "include": ["seed-src/admin"]
 }

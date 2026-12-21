@@ -12,5 +12,10 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages/platform/src/**/*.ts", "packages/runtime/src/**/*.ts"]
+  "include": [
+    "packages/runtime/src/**/*.ts",
+    "packages/evaluate/src/**/*.ts",
+    "packages/bootstrap/src/**/*.ts",
+    "packages/bootstrap/seed-src/server/**/*.ts"
+  ]
 }

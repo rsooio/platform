@@ -1,6 +1,6 @@
 # Platform
 
-配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。前端是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
+配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。平台自身由 `packages/evaluate` 网络运行时自举：冷启动只读 `data/` 中的平台代码快照，源码保存在平台自己的代码记录中；管理后台不再预构建，由平台动态下发 ESM，通过 import map 从 CDN 加载前端依赖。前端预览仍是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
 
 ## 快速开始
 
@@ -8,11 +8,11 @@
 
 ```bash
 npm install
-npm run build
-npm start                # 平台配置中心，默认 http://127.0.0.1:3000
+npm run build            # 构建前端预览静态包 + 生成平台自身初始代码快照
+npm start                # 平台配置中心（evaluate 运行时自举），默认 http://127.0.0.1:3000
 ```
 
-前端静态包和管理后台由平台直接托管，不需要前端运行时。接口调用与后台调试运行需要一个后端运行时：
+前端静态包和动态管理后台由平台直接托管，不需要前端运行时。接口调用与后台调试运行需要一个后端运行时：
 
 ```bash
 PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 后端运行时 :4100
@@ -21,6 +21,14 @@ PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # 后端
 打开 http://127.0.0.1:3000/admin 。首次启动自带示例应用 `demo`：前端应用 `web`（3 个页面）、几个接口、定时任务、`todos` 数据库、共享代码，以及接口 / 定时任务 / 前端各自的 bootstrap。配置与快照对象存在 `data/`。
 
 后端运行时环境变量：`PLATFORM_URL`、`APP_KEY`、`HOST`、`PORT`、`PUBLIC_URL`（可选）、`RUNTIME_ID`（可选）。
+
+## 平台自举
+
+- `packages/evaluate` 提供 `NetworkRuntime`：基于 `vm.SourceTextModule` 与 `@jspm/generator`，支持 `import 'npm:xxx@x.y.z'` 从网络加载 npm ESM 模块，同时桥接 Node 内置模块与少量宿主模块。
+- `packages/bootstrap` 是冷启动入口：读取 `data/platform.json` 指向的根 hash，从 `data/objects/` 取出平台服务端 ESM 对象，交给 evaluate 运行时执行并调用 `startPlatform`。`npm run build` 会从 `seed-src` 生成初始平台源码记录和初始快照。
+- 平台自身源码（`server/*` 与 `admin/*`）作为 `platform` 类型记录存放在 `data/store.json`，不再从本地源码目录加载。后台「平台代码」页可以编辑并保存，保存时用 esbuild 编译为服务端 / 管理后台 ESM 对象，按内容 hash 写入 `data/objects/` 并更新 `data/platform.json`；admin 修改刷新即生效，server 修改重启生效。
+- 管理后台不经过 Vite 构建：平台提供 `admin` ESM bundle 与带 import map 的 HTML，浏览器直接从 CDN 加载 react、react-dom、react-router-dom、lucide-react，Tailwind 由浏览器端脚本生成样式。编辑器为原生 textarea，不再加载 Monaco。
+- 调试能力仍通过平台接口（`/__platform/exec`、运行时 WebSocket RPC 等）提供，独立的 debugger 包后续由应用启动代码按需接入。
 
 ## 使用方式
 
@@ -133,6 +141,7 @@ export default function bootstrap(config: EndpointBootstrapConfig) {
 | `/admin/apps/:appKey/database` | 数据库（`?tab=schema` 为模型定义） |
 | `/admin/apps/:appKey/frontends/:frontendKey/pages` | 页面管理、静态预览与前端引导 |
 | `/admin/code` | 共享代码 |
+| `/admin/self-code` | 平台自身源码编辑与快照编译 |
 | `/admin/snapshots` | 快照管理 |
 | `/admin/runtimes` | 已连接运行时 |
 | `/admin/deploy` | 自动生成部署配置 |
@@ -172,8 +181,8 @@ export default function bootstrap(config: EndpointBootstrapConfig) {
 
 ```bash
 npm run typecheck
-npm run build       # 修改 packages/client 或 packages/admin 后需重新构建
-npm start           # 修改配置数据即时生效并推送给已连接运行时
+npm run build       # 修改 packages/client 或 packages/bootstrap/seed-src 后重新构建；已存在的 data 平台源码记录不会被覆盖
+npm start           # 由 evaluate 运行时加载 data 中的平台快照并启动
 npm run start:runtime
 ```
 

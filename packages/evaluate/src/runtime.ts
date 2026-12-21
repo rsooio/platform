@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import { builtinModules, createRequire } from 'node:module';
 import { Generator } from '@jspm/generator';
 import type { GeneratorOptions } from '@jspm/generator';
 
@@ -7,6 +8,10 @@ export interface NetworkRuntimeOptions {
   defaultProvider?: string;
   env?: string[];
   cache?: boolean | 'offline';
+  /** Bare specifier -> npm target, e.g. { hono: 'npm:hono@5.0.3' }. */
+  packages?: Record<string, string>;
+  /** Bare specifiers loaded from the host process instead of the network. */
+  hostModules?: string[];
 }
 
 export interface EvaluateOptions {
@@ -15,15 +20,36 @@ export interface EvaluateOptions {
 
 type ImportAttributes = Record<string, string | undefined>;
 
+const hostRequire = createRequire(import.meta.url);
+const builtins = new Set<string>();
+for (const name of builtinModules) {
+  builtins.add(name);
+  builtins.add(`node:${name}`);
+}
+const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+function isBuiltin(specifier: string): boolean {
+  return specifier.startsWith('node:') || builtins.has(specifier);
+}
+
+function builtinId(specifier: string): string {
+  return specifier.startsWith('node:') ? specifier : `node:${specifier}`;
+}
+
 export class NetworkRuntime {
   private readonly generator: Generator;
   private readonly baseUrl: URL;
+  private readonly packages: Record<string, string>;
+  private readonly hostModules: Set<string>;
   private readonly modules = new Map<string, Promise<vm.Module>>();
+  private readonly specialModules = new Map<string, Promise<vm.Module>>();
   private readonly installed = new Set<string>();
   private installChain: Promise<void> = Promise.resolve();
 
   constructor(options: NetworkRuntimeOptions = {}) {
     this.baseUrl = new URL(options.baseUrl ?? 'app:///');
+    this.packages = options.packages ?? {};
+    this.hostModules = new Set(options.hostModules ?? []);
     const generatorOptions: GeneratorOptions = {
       baseUrl: this.baseUrl,
       defaultProvider: options.defaultProvider ?? 'jspm.io',
@@ -90,22 +116,35 @@ export class NetworkRuntime {
   };
 
   private async resolveSpecifier(specifier: string, parentUrl: string): Promise<string> {
-    if (specifier.startsWith('npm:')) await this.install(specifier);
+    if (specifier.startsWith('npm:')) {
+      await this.install(specifier, specifier);
+      return this.generator.resolve(specifier, parentUrl);
+    }
+    if (isBuiltin(specifier)) return builtinId(specifier);
+    if (this.hostModules.has(specifier)) return `host:${specifier}`;
+    const target = this.packages[specifier];
+    if (target) {
+      await this.install(specifier, target);
+      return this.generator.resolve(specifier, parentUrl);
+    }
     return this.generator.resolve(specifier, parentUrl);
   }
 
-  private install(specifier: string): Promise<void> {
-    if (this.installed.has(specifier)) return Promise.resolve();
+  private install(alias: string, target: string): Promise<void> {
+    if (this.installed.has(alias)) return Promise.resolve();
     const run = this.installChain.then(async () => {
-      if (this.installed.has(specifier)) return;
-      await this.generator.install({ alias: specifier, target: specifier });
-      this.installed.add(specifier);
+      if (this.installed.has(alias)) return;
+      await this.generator.install({ alias, target });
+      this.installed.add(alias);
     });
     this.installChain = run.catch(() => {});
     return run;
   }
 
   private loadModuleByUrl(url: string, attributes: ImportAttributes): Promise<vm.Module> {
+    if (url.startsWith('node:') || url.startsWith('host:')) {
+      return this.loadSpecialModule(url);
+    }
     const existing = this.modules.get(url);
     if (existing) return existing;
     const loading = this.fetchModule(url, attributes);
@@ -114,6 +153,42 @@ export class NetworkRuntime {
       if (this.modules.get(url) === loading) this.modules.delete(url);
     });
     return loading;
+  }
+
+  private loadSpecialModule(id: string): Promise<vm.Module> {
+    const existing = this.specialModules.get(id);
+    if (existing) return existing;
+    const loading = this.createSpecialModule(id);
+    this.specialModules.set(id, loading);
+    loading.catch(() => {
+      if (this.specialModules.get(id) === loading) this.specialModules.delete(id);
+    });
+    return loading;
+  }
+
+  private async createSpecialModule(id: string): Promise<vm.Module> {
+    const spec = id.startsWith('host:') ? id.slice('host:'.length) : id;
+    let exportsObject: Record<string, unknown>;
+    try {
+      exportsObject = hostRequire(spec) as Record<string, unknown>;
+    } catch (err) {
+      throw new Error(`加载宿主模块失败 (${spec}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const keys = Object.keys(exportsObject).filter(
+      (key) => key !== 'default' && key !== '__esModule' && IDENTIFIER_RE.test(key),
+    );
+    const module = new vm.SyntheticModule(
+      ['default', ...keys],
+      function () {
+        for (const key of keys) this.setExport(key, exportsObject[key]);
+        this.setExport('default', exportsObject);
+      },
+      { identifier: id },
+    );
+    await module.link(() => {
+      throw new Error(`内置模块不能有依赖: ${id}`);
+    });
+    return module;
   }
 
   private async fetchModule(url: string, attributes: ImportAttributes): Promise<vm.Module> {

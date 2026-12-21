@@ -1,4 +1,4 @@
-export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model' | 'script';
+export type RecordType = 'app' | 'frontend' | 'page' | 'module' | 'endpoint' | 'cron' | 'model' | 'script' | 'platform';
 
 export interface PlatformRecord {
   id: string;
@@ -75,4 +75,16 @@ export interface DeployConfig {
     runtimeEnv: string;
     dockerCompose: string;
   };
+}
+
+export interface PlatformCodeFile {
+  id: string;
+  name: string;
+  code: string;
+  updatedAt: number;
+}
+
+export interface PlatformSnapshotInfo {
+  root: string;
+  entries: { server: string; admin: string; adminHtml: string };
 }

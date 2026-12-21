@@ -6,7 +6,7 @@ import { PlatformError } from './types.ts';
 import { defaultBootstrapFor } from './scripts.ts';
 import type { PlatformRecord, RecordInput, RecordType } from './types.ts';
 
-export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model', 'script'];
+export const RECORD_TYPES: RecordType[] = ['app', 'frontend', 'page', 'module', 'endpoint', 'cron', 'model', 'script', 'platform'];
 export const APP_RECORD_TYPES: RecordType[] = ['frontend', 'page', 'endpoint', 'cron', 'model', 'script'];
 export const SCRIPT_NAMES = ['flag', 'endpoint-bootstrap', 'cron-bootstrap'];
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
@@ -165,6 +165,7 @@ export class Store {
     if (!rec) fail('记录不存在', 404);
     if (rec.type === 'app') fail('应用不可删除', 400);
     if (rec.type === 'script') fail('内置脚本不可删除', 400);
+    if (rec.type === 'platform') fail('平台代码不可删除', 400);
     if (rec.type === 'frontend') {
       for (const other of [...this.records.values()]) {
         if (other.type === 'page' && other.appKey === rec.appKey && other.frontend === rec.name) {
@@ -235,6 +236,21 @@ export class Store {
         },
         code: '',
       };
+    }
+
+    if (type === 'platform') {
+      const name = rawName;
+      if (!name) fail('平台文件路径不能为空');
+      if (!/^(server|admin)\//.test(name)) fail('平台文件路径必须以 server/ 或 admin/ 开头');
+      if (!/\.(ts|tsx|js|jsx|css|html|json)$/.test(name)) fail('平台文件类型不支持');
+      const segs = name.split('/');
+      if (segs.some((seg) => !PATH_SEG_RE.test(seg) || seg === '.' || seg === '..')) fail('文件路径不合法');
+      for (const rec of this.records.values()) {
+        if (rec.type === 'platform' && rec.id !== selfId && rec.name === name) {
+          fail(`平台文件已存在: ${name}`, 409);
+        }
+      }
+      return { name, config: {}, code };
     }
 
     if (type === 'module') {
