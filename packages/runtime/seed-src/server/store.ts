@@ -227,11 +227,18 @@ export class Store {
       for (const dep of dependencies) {
         if (reaches(dep, name, new Set())) fail(`应用依赖不能成环: ${dep}`);
       }
+      const bootstrap =
+        typeof config.bootstrap === 'string'
+          ? config.bootstrap.trim()
+          : typeof existing?.config?.bootstrap === 'string'
+            ? existing.config.bootstrap
+            : '';
       return {
         name,
         config: {
           title: typeof config.title === 'string' ? config.title : '',
           dependencies,
+          ...(bootstrap ? { bootstrap } : {}),
         },
         code: '',
       };

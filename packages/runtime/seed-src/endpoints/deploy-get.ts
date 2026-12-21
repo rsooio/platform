@@ -27,7 +27,7 @@ export default (ctx: any) => {
     working_dir: /app
     volumes:
       - .:/app
-    command: npm run start:runtime
+    command: sh -c "until [ -f data/bootstrap.json ]; do sleep 1; done; npm run start:runtime"
     depends_on:
       - platform
     ports:

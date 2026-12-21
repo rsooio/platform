@@ -38,12 +38,32 @@ if (fs.existsSync(storeFile)) {
 const seedFiles = new Map<string, string>();
 walk(path.join(seedRoot, 'server'), 'server', seedFiles);
 walk(path.join(seedRoot, 'admin'), 'admin', seedFiles);
+walk(path.join(seedRoot, 'runtime'), 'runtime', seedFiles);
 
 fs.mkdirSync(dataDir, { recursive: true });
 const store = new Store(storeFile);
 
-if (!store.find('app', 'platform')) {
-  store.save({ type: 'app', name: 'platform', config: { title: 'Platform', dependencies: [] }, code: '' });
+for (const [appName, title, bootstrap] of [
+  ['platform', 'Platform', 'platform/server/entry.ts'],
+  ['runtime', '后端运行时', 'runtime/server/main.ts'],
+] as const) {
+  const existingApp = store.find('app', appName);
+  if (!existingApp) {
+    store.save({
+      type: 'app',
+      name: appName,
+      config: { title, dependencies: [], bootstrap },
+      code: '',
+    });
+  } else if (!existingApp.config?.bootstrap) {
+    store.save({
+      id: existingApp.id,
+      type: 'app',
+      name: existingApp.name,
+      config: { ...existingApp.config, bootstrap },
+      code: existingApp.code,
+    });
+  }
 }
 const adminBootstrapFile = path.join(seedRoot, 'admin-bootstrap.tsx');
 const adminBootstrap = fs.readFileSync(adminBootstrapFile, 'utf8');
@@ -60,7 +80,7 @@ if (!store.list('frontend').some((rec) => rec.appKey === 'platform' && rec.name 
 
 const existingModules = new Set(store.list('module').map((rec) => rec.name));
 for (const [rel, code] of seedFiles) {
-  const name = `platform/${rel}`;
+  const name = rel.startsWith('runtime/') ? rel : `platform/${rel}`;
   if (existingModules.has(name)) continue;
   store.save({ type: 'module', name, config: {}, code });
 }

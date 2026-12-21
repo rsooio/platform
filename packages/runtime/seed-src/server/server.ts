@@ -100,7 +100,8 @@ export async function startPlatform(options: PlatformOptions = {}) {
   const clientDist = options.clientDist ?? path.resolve(process.cwd(), 'packages/client/dist');
 
   const store = new Store(path.join(dataDir, 'store.json'));
-  if (store.list('app').every((appRec) => appRec.name === 'platform')) seedStore(store);
+  const userApps = store.list('app').filter((appRec) => appRec.name !== 'platform' && appRec.name !== 'runtime');
+  if (userApps.length === 0) seedStore(store);
   ensureApps(store);
   ensureAppScripts(store);
   ensureBootstraps(store);

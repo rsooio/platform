@@ -12,13 +12,13 @@
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "platform/*": ["./packages/evaluate/seed-src/*"]
+      "platform/*": ["./packages/runtime/seed-src/*"]
     }
   },
   "include": [
     "packages/runtime/src/**/*.ts",
-    "packages/evaluate/src/**/*.ts",
-    "packages/evaluate/seed-src/server/**/*.ts",
-    "packages/evaluate/seed-src/endpoints/**/*.ts"
+    "packages/runtime/seed-src/server/**/*.ts",
+    "packages/runtime/seed-src/endpoints/**/*.ts",
+    "packages/runtime/seed-src/runtime/server/**/*.ts"
   ]
 }

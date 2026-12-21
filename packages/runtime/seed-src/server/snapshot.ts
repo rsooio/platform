@@ -6,7 +6,7 @@ import { PlatformError } from './types.ts';
 import type { PlatformRecord } from './types.ts';
 import type { Store } from './store.ts';
 import { DEFAULT_CRON_BOOTSTRAP, DEFAULT_ENDPOINT_BOOTSTRAP, DEFAULT_FLAG_SCRIPT, DEFAULT_FRONTEND_BOOTSTRAP } from './scripts.ts';
-import { compilePlatformBundle } from './build.ts';
+import { compileAppBootstrap } from './build.ts';
 
 export type Loader = 'js' | 'jsx' | 'ts' | 'tsx';
 
@@ -51,7 +51,7 @@ export interface ManifestApp {
   key: string;
   title: string;
   dependencies: string[];
-  entry?: string;
+  bootstrap?: string;
   frontends: ManifestFrontend[];
   endpoints: ManifestEndpoint[];
   crons: ManifestCron[];
@@ -331,16 +331,21 @@ export class SnapshotService {
     }
     resolveGraph();
 
-    let platformServerHash: string | null = null;
-    const platformFiles: Record<string, string> = {};
-    for (const rec of this.store.list('module')) {
-      if (rec.name.startsWith('platform/')) {
-        platformFiles[rec.name.slice('platform/'.length)] = rec.code;
+    const moduleSources: Record<string, string> = {};
+    for (const rec of this.store.list('module')) moduleSources[rec.name] = rec.code;
+    const appBootstrapHashes: Record<string, string> = {};
+    for (const appRec of this.store.list('app')) {
+      const bootstrap = typeof appRec.config?.bootstrap === 'string' ? appRec.config.bootstrap.trim() : '';
+      if (!bootstrap) continue;
+      try {
+        const code = compileAppBootstrap(moduleSources, bootstrap);
+        appBootstrapHashes[appRec.name] = this.putObject({ name: `bootstrap:${appRec.name}`, code });
+      } catch (err: any) {
+        throw new PlatformError(
+          500,
+          `应用 ${appRec.name} 的 bootstrap 编译失败: ${err?.message || String(err)}`,
+        );
       }
-    }
-    if (platformFiles['server/entry.ts']) {
-      const compiled = compilePlatformBundle(platformFiles);
-      platformServerHash = this.putObject({ name: 'platform:server', code: compiled.server });
     }
 
     const scriptRecords = this.store.list('script');
@@ -434,7 +439,7 @@ export class SnapshotService {
         dependencies: Array.isArray(appRec.config?.dependencies)
           ? (appRec.config.dependencies as string[])
           : [],
-        ...(appKey === 'platform' && platformServerHash ? { entry: platformServerHash } : {}),
+        ...(appBootstrapHashes[appKey] ? { bootstrap: appBootstrapHashes[appKey] } : {}),
         frontends,
         endpoints,
         crons,
@@ -522,7 +527,7 @@ export class SnapshotService {
     const m = manifest as Manifest;
     const pending = new Set<string>();
     for (const app of Object.values(m.apps)) {
-      if (app.entry) pending.add(app.entry);
+      if (app.bootstrap) pending.add(app.bootstrap);
       pending.add(app.scripts.flag);
       pending.add(app.scripts.endpointBootstrap);
       pending.add(app.scripts.cronBootstrap);
