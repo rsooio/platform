@@ -22,7 +22,7 @@
     "forceConsistentCasingInFileNames": true,
 
     "types": ["node"],
-    "skipLibCheck": true,
+    "skipLibCheck": true
   },
-  "include": ["src"],
+  "include": ["src", "seed-src/server"]
 }

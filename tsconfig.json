@@ -10,12 +10,15 @@
     "verbatimModuleSyntax": true,
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "platform/*": ["./packages/evaluate/seed-src/*"]
+    }
   },
   "include": [
     "packages/runtime/src/**/*.ts",
     "packages/evaluate/src/**/*.ts",
-    "packages/bootstrap/src/**/*.ts",
-    "packages/bootstrap/seed-src/server/**/*.ts"
+    "packages/evaluate/seed-src/server/**/*.ts",
+    "packages/evaluate/seed-src/endpoints/**/*.ts"
   ]
 }

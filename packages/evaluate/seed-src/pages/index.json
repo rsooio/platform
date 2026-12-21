@@ -1,0 +1,16 @@
+[
+  { "route": "/", "title": "首页", "file": "root.tsx" },
+  { "route": "/apps/:appKey/endpoints", "title": "接口", "file": "endpoints.tsx" },
+  { "route": "/apps/:appKey/endpoints/:id", "title": "接口", "file": "endpoints.tsx" },
+  { "route": "/apps/:appKey/crons", "title": "定时任务", "file": "crons.tsx" },
+  { "route": "/apps/:appKey/crons/:id", "title": "定时任务", "file": "crons.tsx" },
+  { "route": "/apps/:appKey/frontends/:frontendKey/pages", "title": "页面", "file": "frontend-pages.tsx" },
+  { "route": "/apps/:appKey/frontends/:frontendKey/pages/:id", "title": "页面", "file": "frontend-pages.tsx" },
+  { "route": "/apps/:appKey/database", "title": "数据库", "file": "database.tsx" },
+  { "route": "/apps/:appKey/database/:model", "title": "数据库", "file": "database.tsx" },
+  { "route": "/snapshots", "title": "快照", "file": "snapshots.tsx" },
+  { "route": "/runtimes", "title": "运行时", "file": "runtimes.tsx" },
+  { "route": "/deploy", "title": "部署", "file": "deploy.tsx" },
+  { "route": "/code/*", "title": "代码", "file": "code.tsx" },
+  { "route": "/types", "title": "类型", "file": "types.tsx" }
+]

@@ -1,0 +1,23 @@
+[
+  { "name": "data-list", "method": "GET", "path": "/__platform/data", "file": "data-list.ts" },
+  { "name": "data-save", "method": "POST", "path": "/__platform/data", "file": "data-save.ts" },
+  { "name": "data-remove", "method": "DELETE", "path": "/__platform/data/:id", "file": "data-remove.ts" },
+  { "name": "snapshots-list", "method": "GET", "path": "/__platform/snapshots", "file": "snapshots-list.ts" },
+  { "name": "snapshots-create", "method": "POST", "path": "/__platform/snapshots", "file": "snapshots-create.ts" },
+  { "name": "snapshots-rename", "method": "PATCH", "path": "/__platform/snapshots/:id", "file": "snapshots-rename.ts" },
+  { "name": "snapshots-remove", "method": "DELETE", "path": "/__platform/snapshots/:id", "file": "snapshots-remove.ts" },
+  { "name": "runtimes-list", "method": "GET", "path": "/__platform/runtimes", "file": "runtimes-list.ts" },
+  { "name": "runtime-package", "method": "GET", "path": "/__platform/runtime/package/:appKey", "file": "runtime-package.ts" },
+  { "name": "runtime-snapshot", "method": "GET", "path": "/__platform/runtime/snapshots/:hash", "file": "runtime-snapshot.ts" },
+  { "name": "exec-run", "method": "POST", "path": "/__platform/exec", "file": "exec-run.ts" },
+  { "name": "crons-list", "method": "GET", "path": "/__platform/crons", "file": "crons-list.ts" },
+  { "name": "deploy-get", "method": "GET", "path": "/__platform/deploy/:appKey", "file": "deploy-get.ts" },
+  { "name": "dataapi-list", "method": "GET", "path": "/__data/:appKey/:model", "file": "dataapi-list.ts" },
+  { "name": "dataapi-get", "method": "GET", "path": "/__data/:appKey/:model/:id", "file": "dataapi-get.ts" },
+  { "name": "dataapi-create", "method": "POST", "path": "/__data/:appKey/:model", "file": "dataapi-create.ts" },
+  { "name": "dataapi-update", "method": "PATCH", "path": "/__data/:appKey/:model/:id", "file": "dataapi-update.ts" },
+  { "name": "dataapi-remove", "method": "DELETE", "path": "/__data/:appKey/:model/:id", "file": "dataapi-remove.ts" },
+  { "name": "dbadmin-list", "method": "GET", "path": "/__platform/db/:appKey/:model/rows", "file": "dbadmin-list.ts" },
+  { "name": "dbadmin-save", "method": "POST", "path": "/__platform/db/:appKey/:model/rows", "file": "dbadmin-save.ts" },
+  { "name": "dbadmin-remove", "method": "DELETE", "path": "/__platform/db/:appKey/:model/rows/:id", "file": "dbadmin-remove.ts" }
+]

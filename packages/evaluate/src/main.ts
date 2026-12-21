@@ -1,15 +1,71 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { NetworkRuntime } from './runtime.ts';
 
-const DEMO_SOURCE = `
-import pc from 'npm:picocolors@1.0.1';
-import { of, map, firstValueFrom } from 'npm:rxjs@7.8.1';
+interface CodeObject {
+  name: string;
+  code: string;
+}
 
-export const message = pc.green('hello from npm');
-export const value = await firstValueFrom(of(1, 2, 3).pipe(map((x) => x * 2)));
-`;
+interface Manifest {
+  apps: Record<string, { entry?: string }>;
+}
 
-const runtime = new NetworkRuntime();
-const source = process.argv.slice(2).join(' ') || DEMO_SOURCE;
-const namespace = await runtime.evaluate(source);
-console.log(namespace);
-console.log('import map:', runtime.importMap.imports);
+const repoRoot = path.resolve(import.meta.dirname, '../../..');
+const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(repoRoot, 'data');
+const objectsDir = path.join(dataDir, 'objects');
+const pointerFile = path.join(dataDir, 'bootstrap.json');
+
+function readRawObject(hash: string): unknown {
+  const file = path.join(objectsDir, `${hash}.json`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function readCodeObject(hash: string): CodeObject {
+  return readRawObject(hash) as CodeObject;
+}
+
+if (!fs.existsSync(pointerFile)) {
+  throw new Error('初始快照不存在，请先运行 npm run build');
+}
+
+const pointer = JSON.parse(fs.readFileSync(pointerFile, 'utf8')) as { appKey?: string; root: string };
+const appKey = process.env.BOOTSTRAP_APP || pointer.appKey || 'platform';
+const manifest = readRawObject(pointer.root) as Manifest;
+const app = manifest.apps?.[appKey];
+if (!app?.entry) {
+  throw new Error(`应用 ${appKey} 没有可启动的 ESM 入口`);
+}
+const entryObject = readCodeObject(app.entry);
+
+const runtime = new NetworkRuntime({
+  env: ['node', 'import', 'development'],
+  packages: {
+    hono: 'npm:hono@5.0.3',
+    '@hono/node-server': 'npm:@hono/node-server@2.1.13',
+  },
+  hostModules: ['esbuild', 'ws', 'node-cron'],
+});
+
+const entryExports = await runtime.evaluate(entryObject.code, {
+  identifier: `self://apps/${appKey}/entry.js`,
+});
+const start = entryExports.default ?? entryExports.start;
+if (typeof start !== 'function') {
+  throw new Error(`应用 ${appKey} 入口未导出默认启动函数`);
+}
+
+const handle = (await start({ appKey, root: pointer.root, dataDir })) as
+  | { host?: string; port?: number; close?: () => void }
+  | undefined;
+console.log(`应用 ${appKey} 已由 evaluate 运行时启动（快照 ${pointer.root.slice(0, 12)}）`);
+if (handle?.host && handle?.port) {
+  console.log(`  http://${handle.host}:${handle.port}`);
+}
+
+const shutdown = () => {
+  if (typeof handle?.close === 'function') handle.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
