@@ -80,7 +80,7 @@ export const runtimeApi = {
 };
 
 export const deployApi = {
-  get: (appKey: string, params: { platformUrl?: string; runtimeUrl?: string; frontendUrl?: string } = {}) => {
+  get: (appKey: string, params: { platformUrl?: string; runtimeUrl?: string } = {}) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
     const suffix = query.toString();

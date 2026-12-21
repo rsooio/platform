@@ -14,7 +14,7 @@ const SCRIPT_INFO: Record<string, { title: string; description: string }> = {
   },
   'frontend-bootstrap': {
     title: '前端 bootstrap',
-    description: '前端运行时在浏览器执行，接收 ctx，可调用 ctx.start() / ctx.loadPage() / ctx.mount() 自定义启动逻辑。',
+    description: '在浏览器执行，接收 ctx，可调用 ctx.start() / ctx.loadPage() / ctx.mount() 自定义启动逻辑。',
   },
   'server-bootstrap': {
     title: '服务端 bootstrap',

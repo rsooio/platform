@@ -80,6 +80,14 @@ app.onError((err, c) => {
   return c.json({ error: errorMessage(err) }, status as 400);
 });
 
+app.use('*', async (c, next) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Headers', 'content-type,x-user,x-tenant,x-platform-user,x-platform-tenant');
+  c.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  if (c.req.method.toUpperCase() === 'OPTIONS') return c.body(null, 204);
+  await next();
+});
+
 app.get('/healthz', (c) => c.json({ ok: true, appKey, runtimeId }));
 app.get('/__runtime/status', (c) => c.json({ ...engine.status(), runtimeId, appKey }));
 

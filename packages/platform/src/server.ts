@@ -17,6 +17,7 @@ export interface PlatformOptions {
   host?: string;
   dataDir?: string;
   adminDist?: string;
+  clientDist?: string;
 }
 
 const MIME: Record<string, string> = {
@@ -96,6 +97,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const dataDir = options.dataDir ?? process.env.DATA_DIR ?? path.resolve(import.meta.dirname, '../../../data');
   const adminDist = options.adminDist ?? path.resolve(import.meta.dirname, '../../admin/dist');
+  const clientDist = options.clientDist ?? path.resolve(import.meta.dirname, '../../client/dist');
 
   const store = new Store(path.join(dataDir, 'store.json'));
   if (store.list().length === 0) seedStore(store);
@@ -108,10 +110,22 @@ export async function startPlatform(options: PlatformOptions = {}) {
   snapshots.refreshWorking();
   const hub = new RuntimeHub(snapshots);
 
+  const sseClients = new Set<(data: { version: string }) => void>();
+  const eventsVersion = () => {
+    const working = snapshots.getWorking().root;
+    const list = snapshots.listSnapshots().snapshots;
+    return `${working}:${list.map((item) => `${item.id}:${item.name}:${item.hash}`).join(',')}`;
+  };
+  const broadcastEvents = () => {
+    const version = eventsVersion();
+    for (const client of sseClients) client({ version });
+  };
+
   store.onChange(() => {
     try {
       snapshots.refreshWorking();
       hub.broadcastPackage();
+      broadcastEvents();
     } catch (err) {
       console.error('[snapshot] 重建失败:', err);
     }
@@ -161,6 +175,7 @@ export async function startPlatform(options: PlatformOptions = {}) {
       message: typeof payload.message === 'string' ? payload.message : undefined,
     });
     hub.broadcastPackage();
+    broadcastEvents();
     return c.json({ snapshot });
   });
 
@@ -168,13 +183,53 @@ export async function startPlatform(options: PlatformOptions = {}) {
     const payload = ((await readBodyOptional(c)) ?? {}) as any;
     const snapshot = snapshots.renameSnapshot(c.req.param('id'), String(payload.name ?? ''));
     hub.broadcastPackage();
+    broadcastEvents();
     return c.json({ snapshot });
   });
 
   app.delete('/__platform/snapshots/:id', (c) => {
     const snapshot = snapshots.removeSnapshot(c.req.param('id'));
     hub.broadcastPackage();
+    broadcastEvents();
     return c.json({ ok: true, snapshot });
+  });
+
+  // ---------- 配置变更订阅（供浏览器端静态预览热刷新） ----------
+  app.get('/__platform/events', () => {
+    const encoder = new TextEncoder();
+    let client: ((data: { version: string }) => void) | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stream = new ReadableStream({
+      start(controller) {
+        client = (data) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            // ignore
+          }
+        };
+        sseClients.add(client);
+        client({ version: eventsVersion() });
+        timer = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': ping\n\n'));
+          } catch {
+            // ignore
+          }
+        }, 15000);
+      },
+      cancel() {
+        if (client) sseClients.delete(client);
+        if (timer) clearInterval(timer);
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      },
+    });
   });
 
   // ---------- 运行时接口（WS 连接、配置包、快照脚本） ----------
@@ -224,20 +279,12 @@ export async function startPlatform(options: PlatformOptions = {}) {
     const appKey = appRec.name;
     const platformUrl = (c.req.query('platformUrl') || `http://127.0.0.1:${port}`).replace(/\/+$/, '');
     const runtimeUrl = (c.req.query('runtimeUrl') || 'http://127.0.0.1:4100').replace(/\/+$/, '');
-    const frontendUrl = (c.req.query('frontendUrl') || 'http://127.0.0.1:4200').replace(/\/+$/, '');
     const runtimeEnv = [
       `PLATFORM_URL=${platformUrl}`,
       `APP_KEY=${appKey}`,
       'HOST=127.0.0.1',
       'PORT=4100',
       `PUBLIC_URL=${runtimeUrl}`,
-    ].join('\n');
-    const frontendEnv = [
-      `PLATFORM_URL=${platformUrl}`,
-      `APP_KEY=${appKey}`,
-      'HOST=127.0.0.1',
-      'PORT=4200',
-      `PUBLIC_URL=${frontendUrl}`,
     ].join('\n');
     const dockerCompose = `services:
   platform:
@@ -259,30 +306,18 @@ export async function startPlatform(options: PlatformOptions = {}) {
     command: npm run start:runtime
     depends_on:
       - platform
+    ports:
+      - "4100:4100"
     environment:
       PLATFORM_URL: http://platform:3000
       APP_KEY: ${appKey}
       HOST: 0.0.0.0
       PORT: "4100"
       PUBLIC_URL: http://runtime-${appKey}:4100
-  frontend-${appKey}:
-    image: node:24-alpine
-    working_dir: /app
-    volumes:
-      - .:/app
-    command: npm run start:frontend
-    depends_on:
-      - platform
-    environment:
-      PLATFORM_URL: http://platform:3000
-      APP_KEY: ${appKey}
-      HOST: 0.0.0.0
-      PORT: "4200"
-      PUBLIC_URL: http://frontend-${appKey}:4200
 `;
     return c.json({
       appKey,
-      config: { runtimeEnv, frontendEnv, dockerCompose },
+      config: { runtimeEnv, dockerCompose },
     });
   });
 
@@ -355,6 +390,17 @@ export async function startPlatform(options: PlatformOptions = {}) {
     }
     return serveIndex(c, adminDist);
   });
+
+  // ---------- 前端静态包与预览 shell（平台不再执行用户代码） ----------
+  app.get('/assets/*', async (c) => {
+    const rel = c.req.path.slice('/'.length);
+    const file = await loadStatic(clientDist, rel);
+    if (!file) throw new PlatformError(404, '文件不存在');
+    return fileResponse(c, file);
+  });
+
+  app.get('/__preview/:appKey/:frontendKey', (c) => serveIndex(c, clientDist));
+  app.get('/__preview/:appKey/:frontendKey/*', (c) => serveIndex(c, clientDist));
 
   app.all('*', (c) => {
     const method = c.req.method.toUpperCase();

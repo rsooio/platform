@@ -71,7 +71,6 @@ export interface DeployConfig {
   appKey: string;
   config: {
     runtimeEnv: string;
-    frontendEnv: string;
     dockerCompose: string;
   };
 }

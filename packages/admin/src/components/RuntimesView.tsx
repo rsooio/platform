@@ -39,7 +39,7 @@ export function RuntimesView({ notify }: { notify: (message: string, kind?: 'ok'
           <div>
             <h1 className="text-lg font-semibold text-slate-900">运行时</h1>
             <p className="mt-1 text-sm text-slate-500">
-              运行时通过 WebSocket 连接平台：按快照拉取编译后的脚本并订阅变更。预览与调试必须连接运行时。
+              后端运行时通过 WebSocket 连接平台：按快照拉取编译后的脚本并订阅变更。前端是平台托管的静态包，预览直接打开；接口调用与调试运行需要后端运行时连接。
             </p>
           </div>
           <button type="button" className={btn} disabled={loading} onClick={() => void refresh()}>
@@ -50,7 +50,6 @@ export function RuntimesView({ notify }: { notify: (message: string, kind?: 'ok'
         <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-6 text-slate-600">
           <div className="mb-1 font-medium text-slate-700">本地启动运行时</div>
           <pre className="font-mono">PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime</pre>
-          <pre className="font-mono">PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:frontend</pre>
         </div>
 
         {runtimes.length === 0 ? (
@@ -71,7 +70,7 @@ export function RuntimesView({ notify }: { notify: (message: string, kind?: 'ok'
                         runtime.kind === 'backend' ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700',
                       )}
                     >
-                      {runtime.kind === 'backend' ? '后端运行时' : '前端运行时'}
+                      {runtime.kind === 'backend' ? '后端运行时' : runtime.kind}
                     </span>
                     <span className="font-mono text-sm font-medium text-slate-800">{runtime.appKey}</span>
                     <span className="font-mono text-xs text-slate-400">{runtime.id}</span>

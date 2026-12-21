@@ -18,7 +18,6 @@ export function DeployView({
   const [appKey, setAppKey] = useState(apps[0]?.name ?? '');
   const [platformUrl, setPlatformUrl] = useState(window.location.origin);
   const [runtimeUrl, setRuntimeUrl] = useState('http://127.0.0.1:4100');
-  const [frontendUrl, setFrontendUrl] = useState('http://127.0.0.1:4200');
   const [config, setConfig] = useState<DeployConfig | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +29,7 @@ export function DeployView({
     if (!appKey) return;
     setLoading(true);
     try {
-      setConfig(await deployApi.get(appKey, { platformUrl, runtimeUrl, frontendUrl }));
+      setConfig(await deployApi.get(appKey, { platformUrl, runtimeUrl }));
     } catch (err) {
       notify(errorText(err), 'error');
     } finally {
@@ -56,7 +55,6 @@ export function DeployView({
     ? [
         { key: 'dockerCompose', title: 'docker-compose.yml', content: config.config.dockerCompose },
         { key: 'runtimeEnv', title: '后端运行时环境变量 (.env)', content: config.config.runtimeEnv },
-        { key: 'frontendEnv', title: '前端运行时环境变量 (.env)', content: config.config.frontendEnv },
       ]
     : [];
 
@@ -65,7 +63,7 @@ export function DeployView({
       <div className="mx-auto max-w-4xl p-6">
         <h1 className="text-lg font-semibold text-slate-900">部署配置</h1>
         <p className="mt-1 text-sm text-slate-500">
-          为应用自动生成平台、后端运行时、前端运行时的部署配置。
+          为应用自动生成平台与后端运行时的部署配置；前端静态包与管理后台由平台托管。
         </p>
 
         <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -86,10 +84,6 @@ export function DeployView({
           <label className="flex flex-col gap-1 text-xs text-slate-500">
             后端运行时地址（PUBLIC_URL）
             <input className={cx(inputCls, 'font-mono text-xs')} value={runtimeUrl} onChange={(e) => setRuntimeUrl(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-slate-500">
-            前端运行时地址（PUBLIC_URL）
-            <input className={cx(inputCls, 'font-mono text-xs')} value={frontendUrl} onChange={(e) => setFrontendUrl(e.target.value)} />
           </label>
           <div className="col-span-2 flex justify-end">
             <button type="button" className={btnPrimary} disabled={loading || !appKey} onClick={() => void generate()}>

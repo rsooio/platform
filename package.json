@@ -9,7 +9,6 @@
     "build": "npm run build -w @platform/client && npm run build -w @platform/admin",
     "start": "node packages/platform/src/main.ts",
     "start:runtime": "npm run start -w @platform/runtime",
-    "start:frontend": "npm run start -w @platform/client",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @platform/client && npm run typecheck -w @platform/admin"
   },
   "devDependencies": {
