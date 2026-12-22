@@ -7,7 +7,6 @@ import { RuntimeEngine } from './engine.ts';
 import type { CronEventSystem } from './engine.ts';
 import { RuntimeError, errorMessage, errorStatus, evalContextFromHeaders } from './core.ts';
 
-export default async function bootstrap() {
 const port = Number(process.env.PORT || 4100);
 const host = process.env.HOST || '127.0.0.1';
 const platformUrl = (process.env.PLATFORM_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
@@ -190,17 +189,18 @@ statusTimer.unref?.();
 
 console.log(`Runtime 后端运行时已启动: ${publicUrl}（应用 ${appKey}）`);
 
-  const shutdown = () => {
-    clearInterval(statusTimer);
-    cronEvents.clear();
-    engine.close();
-    try {
-      ws?.close();
-    } catch {
-      // ignore
-    }
-    server.close();
-  };
-  return { host, port, close: shutdown };
-}
+const shutdown = () => {
+  clearInterval(statusTimer);
+  cronEvents.clear();
+  engine.close();
+  try {
+    ws?.close();
+  } catch {
+    // ignore
+  }
+  server.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 

@@ -44,29 +44,8 @@ walk(path.join(seedRoot, 'admin'), 'admin', seedFiles);
 fs.mkdirSync(dataDir, { recursive: true });
 const store = new Store(storeFile);
 
-const platformBootstraps = {
-  platform: 'platform/server/entry.ts',
-  runtime: 'platform/server/runtime/main.ts',
-};
-const platformApp = store.find('app', 'platform');
-if (!platformApp) {
-  store.save({
-    type: 'app',
-    name: 'platform',
-    config: { title: 'Platform', dependencies: [], bootstraps: platformBootstraps },
-    code: '',
-  });
-} else if (!platformApp.config?.bootstraps) {
-  const nextConfig = { ...platformApp.config };
-  delete nextConfig.bootstrap;
-  nextConfig.bootstraps = platformBootstraps;
-  store.save({
-    id: platformApp.id,
-    type: 'app',
-    name: platformApp.name,
-    config: nextConfig,
-    code: platformApp.code,
-  });
+if (!store.find('app', 'platform')) {
+  store.save({ type: 'app', name: 'platform', config: { title: 'Platform', dependencies: [] }, code: '' });
 }
 const adminBootstrapFile = path.join(seedRoot, 'admin-bootstrap.tsx');
 const adminBootstrap = fs.readFileSync(adminBootstrapFile, 'utf8');

@@ -126,9 +126,9 @@
     "file": "dbadmin-remove.ts"
   },
   {
-    "name": "runtime-bootstrap",
+    "name": "files-get",
     "method": "GET",
-    "path": "/__platform/runtime/bootstrap/:name",
-    "file": "runtime-bootstrap.ts"
+    "path": "/__platform/files/*",
+    "file": "files-get.ts"
   }
 ]

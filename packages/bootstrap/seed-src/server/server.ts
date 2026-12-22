@@ -177,7 +177,11 @@ export async function startPlatform(options: PlatformOptions = {}) {
   const matchPlatformPath = (pattern: string, pathname: string): Record<string, string> | null => {
     const patternSegs = pattern.split('/').filter(Boolean);
     const pathSegs = pathname.split('/').filter(Boolean);
-    if (patternSegs.length !== pathSegs.length) return null;
+    const wildcard = patternSegs[patternSegs.length - 1] === '*';
+    if (wildcard) patternSegs.pop();
+    if (wildcard ? pathSegs.length < patternSegs.length : patternSegs.length !== pathSegs.length) {
+      return null;
+    }
     const params: Record<string, string> = {};
     for (let i = 0; i < patternSegs.length; i += 1) {
       const expected = patternSegs[i]!;
@@ -193,6 +197,18 @@ export async function startPlatform(options: PlatformOptions = {}) {
       } else if (expected !== actual) {
         return null;
       }
+    }
+    if (wildcard) {
+      params['*'] = pathSegs
+        .slice(patternSegs.length)
+        .map((seg) => {
+          try {
+            return decodeURIComponent(seg);
+          } catch {
+            return seg;
+          }
+        })
+        .join('/');
     }
     return params;
   };

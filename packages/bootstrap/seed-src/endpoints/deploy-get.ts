@@ -30,6 +30,7 @@ export default (ctx: any) => {
     command: sh -c "until [ -f data/bootstrap.json ]; do sleep 1; done; npm run start:runtime"
     depends_on:
       - platform
+    restart: unless-stopped
     ports:
       - "4100:4100"
     environment:

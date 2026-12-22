@@ -1,5 +1,7 @@
 import vm from 'node:vm';
-import { builtinModules, createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import { builtinModules, createRequire, stripTypeScriptTypes } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { Generator } from '@jspm/generator';
 import type { GeneratorOptions } from '@jspm/generator';
 
@@ -34,6 +36,22 @@ function isBuiltin(specifier: string): boolean {
 
 function builtinId(specifier: string): string {
   return specifier.startsWith('node:') ? specifier : `node:${specifier}`;
+}
+
+function normalizeRemoteUrl(url: string): string {
+  const match = url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+  if (match) return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}`;
+  return url;
+}
+
+function isTypeScriptUrl(url: string): boolean {
+  let pathname = url;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    // keep raw
+  }
+  return /\.(ts|mts|cts)$/.test(pathname);
 }
 
 export class NetworkRuntime {
@@ -122,6 +140,19 @@ export class NetworkRuntime {
     }
     if (isBuiltin(specifier)) return builtinId(specifier);
     if (this.hostModules.has(specifier)) return `host:${specifier}`;
+    if (
+      (specifier.startsWith('./') || specifier.startsWith('../') || specifier.startsWith('/')) &&
+      (parentUrl.startsWith('file:') || parentUrl.startsWith('http://') || parentUrl.startsWith('https://'))
+    ) {
+      return normalizeRemoteUrl(new URL(specifier, parentUrl).href);
+    }
+    if (
+      specifier.startsWith('file:') ||
+      specifier.startsWith('http://') ||
+      specifier.startsWith('https://')
+    ) {
+      return normalizeRemoteUrl(specifier);
+    }
     const target = this.packages[specifier];
     if (target) {
       await this.install(specifier, target);
@@ -192,12 +223,18 @@ export class NetworkRuntime {
   }
 
   private async fetchModule(url: string, attributes: ImportAttributes): Promise<vm.Module> {
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`加载模块失败 (${response.status}): ${url}`);
+    let text: string;
+    let contentType = '';
+    if (url.startsWith('file:')) {
+      text = await readFile(fileURLToPath(url), 'utf8');
+    } else {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`加载模块失败 (${response.status}): ${url}`);
+      }
+      text = await response.text();
+      contentType = response.headers.get('content-type') ?? '';
     }
-    const text = await response.text();
-    const contentType = response.headers.get('content-type') ?? '';
     if (attributes.type === 'json' || contentType.includes('json') || url.endsWith('.json')) {
       const data = JSON.parse(text);
       const module = new vm.SyntheticModule(
@@ -211,6 +248,9 @@ export class NetworkRuntime {
         throw new Error(`JSON 模块不能有依赖: ${url}`);
       });
       return module;
+    }
+    if (isTypeScriptUrl(url) || contentType.includes('typescript')) {
+      text = stripTypeScriptTypes(text, { mode: 'strip' });
     }
     return this.createModule(text, url);
   }

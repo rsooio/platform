@@ -6,7 +6,6 @@ import { PlatformError } from './types.ts';
 import type { PlatformRecord } from './types.ts';
 import type { Store } from './store.ts';
 import { DEFAULT_CRON_BOOTSTRAP, DEFAULT_ENDPOINT_BOOTSTRAP, DEFAULT_FLAG_SCRIPT, DEFAULT_FRONTEND_BOOTSTRAP } from './scripts.ts';
-import { compileAppBootstrap } from './build.ts';
 
 export type Loader = 'js' | 'jsx' | 'ts' | 'tsx';
 
@@ -51,7 +50,6 @@ export interface ManifestApp {
   key: string;
   title: string;
   dependencies: string[];
-  bootstraps?: Record<string, string>;
   frontends: ManifestFrontend[];
   endpoints: ManifestEndpoint[];
   crons: ManifestCron[];
@@ -204,6 +202,7 @@ function resolveModuleName(from: string, spec: string, pool: Set<string>): strin
 export class SnapshotService {
   private store: Store;
   private objectsDir: string;
+  private modulesDir: string;
   private snapshotsFile: string;
   private pointerFile: string;
   private snapshots: SnapshotMeta[] = [];
@@ -212,6 +211,7 @@ export class SnapshotService {
   constructor(store: Store, dataDir: string) {
     this.store = store;
     this.objectsDir = path.join(dataDir, 'objects');
+    this.modulesDir = path.join(dataDir, 'files');
     this.snapshotsFile = path.join(dataDir, 'snapshots.json');
     this.pointerFile = path.join(dataDir, 'bootstrap.json');
     fs.mkdirSync(this.objectsDir, { recursive: true });
@@ -280,10 +280,22 @@ export class SnapshotService {
     fs.renameSync(tmp, this.pointerFile);
   }
 
+  private writeModuleFiles(): void {
+    fs.mkdirSync(this.modulesDir, { recursive: true });
+    for (const rec of this.store.list('module')) {
+      const full = path.resolve(this.modulesDir, rec.name);
+      if (full !== this.modulesDir && !full.startsWith(this.modulesDir + path.sep)) continue;
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      if (fs.existsSync(full) && fs.readFileSync(full, 'utf8') === rec.code) continue;
+      fs.writeFileSync(full, rec.code);
+    }
+  }
+
   refreshWorking(): { root: string; manifest: Manifest } {
     const compiled = this.buildManifest();
     this.working = compiled;
     this.persistWorkingRoot(compiled.root);
+    this.writeModuleFiles();
     return compiled;
   }
 
@@ -330,28 +342,6 @@ export class SnapshotService {
       modules[rec.name] = hash;
     }
     resolveGraph();
-
-    const moduleSources: Record<string, string> = {};
-    for (const rec of this.store.list('module')) moduleSources[rec.name] = rec.code;
-    const appBootstrapHashes: Record<string, Record<string, string>> = {};
-    for (const appRec of this.store.list('app')) {
-      const bootstraps = appRec.config?.bootstraps;
-      if (!bootstraps || typeof bootstraps !== 'object' || Array.isArray(bootstraps)) continue;
-      const hashes: Record<string, string> = {};
-      for (const [name, entry] of Object.entries(bootstraps)) {
-        if (typeof entry !== 'string' || !entry.trim()) continue;
-        try {
-          const code = compileAppBootstrap(moduleSources, entry.trim());
-          hashes[name] = this.putObject({ name: `bootstrap:${appRec.name}:${name}`, code });
-        } catch (err: any) {
-          throw new PlatformError(
-            500,
-            `应用 ${appRec.name} 的 bootstrap ${name} 编译失败: ${err?.message || String(err)}`,
-          );
-        }
-      }
-      if (Object.keys(hashes).length > 0) appBootstrapHashes[appRec.name] = hashes;
-    }
 
     const scriptRecords = this.store.list('script');
 
@@ -444,7 +434,6 @@ export class SnapshotService {
         dependencies: Array.isArray(appRec.config?.dependencies)
           ? (appRec.config.dependencies as string[])
           : [],
-        ...(appBootstrapHashes[appKey] ? { bootstraps: appBootstrapHashes[appKey] } : {}),
         frontends,
         endpoints,
         crons,
@@ -532,7 +521,6 @@ export class SnapshotService {
     const m = manifest as Manifest;
     const pending = new Set<string>();
     for (const app of Object.values(m.apps)) {
-      for (const hashValue of Object.values(app.bootstraps ?? {})) pending.add(hashValue);
       pending.add(app.scripts.flag);
       pending.add(app.scripts.endpointBootstrap);
       pending.add(app.scripts.cronBootstrap);
