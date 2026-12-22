@@ -1,6 +1,6 @@
 # Platform
 
-配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。`packages/runtime` 是纯代码运行器；`packages/bootstrap` 只负责 seed 构建，平台自身也是由 runtime CLI 加载一个 `start.ts` 文件启动；管理后台不再预构建，由平台动态下发 ESM，通过 import map 从 CDN 加载前端依赖。前端预览仍是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
+配置中心平台 + 静态前端包 + 独立后端运行时。在后台配置应用——接口、定时任务、数据库、前端页面、共享代码与动态脚本；配置按内容 hash 保存为不可变快照。`packages/runtime` 是纯代码运行器；启动阶段先运行 `packages/bootstrap` 的 seed 引导（类似操作系统引导），再由 runtime CLI 加载平台 `start.ts` 文件；管理后台不再预构建，由平台动态下发 ESM，通过 import map 从 CDN 加载前端依赖。前端预览仍是平台托管的静态包，浏览器启动时直接向平台拉取配置并在本地执行；后端运行时通过 WebSocket 连接平台，按快照拉取编译后的脚本并订阅变更，在本地执行接口与定时任务。
 
 ## 快速开始
 
@@ -8,8 +8,8 @@
 
 ```bash
 npm install
-npm run build            # 构建前端预览静态包 + 生成平台自身初始代码记录/快照/文件镜像
-npm start                # runtime CLI 加载 data/files/platform/server/start.ts，默认 http://127.0.0.1:3000
+npm run build            # 构建前端预览静态包（可选）
+npm start                # 启动阶段执行 seed，再由 runtime CLI 加载 data/files/platform/server/start.ts
 node_modules/.bin/runtime ./scripts/hello.ts   # 直接运行本地或远程代码
 ```
 
@@ -36,9 +36,9 @@ PLATFORM_URL=http://127.0.0.1:3000 APP_KEY=demo npm run start:runtime   # runtim
   runtime https://github.com/user/repo/blob/main/src/main.ts
   npx runtime ./src/main.ts
   ```
-- `packages/bootstrap` 只有初始 seed 与构建脚本（`seed-src/**` + `src/build-seed.ts`），没有额外启动器；seed 通过平台自己的 Store / SnapshotService 生成 `data/store.json`、快照对象，并把共享模块源码镜像到 `data/files/**`。
+- `packages/bootstrap` 只有引导代码（`seed-src/**` + `src/seed.ts` + `src/boot.ts`）。`npm start` 先执行 `boot.ts` 的 seed 阶段：通过平台自己的 Store / SnapshotService 准备 `data/store.json`、初始快照对象，并把共享模块源码镜像到 `data/files/**`；随后再启动 runtime CLI 执行平台代码。seed 本身也是启动过程的一部分，不是单独的构建产物。
 - 平台本身也是应用：`data/store.json` 中有普通 app 记录 `platform`，它有自己的 endpoint 记录（`/__platform/*`、`/__data/*` 等控制与数据接口）、frontend 记录 `admin` 和 14 个 page 记录。平台服务端 / 管理后台 / 后端运行时逻辑都是 `platform/` 下的共享 `module` 记录；没有专门的 platform 记录类型、单独平台清单或 runtime 应用记录。
-- 冷启动直接使用 runtime CLI 的文件协议：`npm start` 执行 `runtime ... data/files/platform/server/start.ts`。平台启动脚本本身也是普通源码文件，不再有 app bootstrap 编译对象或专用启动器。
+- 冷启动直接使用 runtime CLI 的文件协议：seed 完成后 runtime CLI 执行 `data/files/platform/server/start.ts`。平台启动脚本本身也是普通源码文件，不再有 app bootstrap 编译对象或专用启动器。
 - 应用本质上就是提供文件的端点：平台通过 `GET /__platform/files/*` 提供 `platform/...` 等共享模块源码；`npm run start:runtime` 直接用 runtime CLI 加载 `http://<platform>/__platform/files/platform/server/runtime/main.ts`。原先的后端运行时逻辑就是平台 seed 中的普通 `platform/server/runtime/*` 模块文件，不再是 bootstrap 对象或独立应用。
 - 在后台编辑 `platform` 应用的接口、页面或 `platform/...` 共享模块时，快照重建会同步更新 `data/files/**` 镜像：页面 / 前端修改刷新即生效，server 修改重启生效。
 - 管理后台不经过 Vite 构建，而是复用平台 frontend + page 模型：`/admin/runtime.js` 从快照包加载 `admin` frontend 的 bootstrap 和 page 组件，HTML 通过 import map 从 CDN 加载 react、react-dom、react-router-dom、lucide-react，Tailwind 由浏览器端脚本生成样式。编辑器为原生 textarea，不再加载 Monaco。
@@ -195,8 +195,8 @@ export default function bootstrap(config: EndpointBootstrapConfig) {
 
 ```bash
 npm run typecheck
-npm run build       # 修改 packages/client 或 packages/bootstrap/seed-src 后重新构建；已存在的 data 平台源码记录不会被覆盖
-npm start           # runtime CLI 加载 data/files/platform/server/start.ts 启动平台
+npm run build       # 修改 packages/client 后重新构建前端预览静态包
+npm start           # boot 阶段执行 seed，再由 runtime CLI 加载 data/files/platform/server/start.ts 启动平台
 npm run start:runtime
 ```
 

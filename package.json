@@ -6,8 +6,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @platform/client && npm run build -w @platform/bootstrap",
-    "start": "node --experimental-vm-modules packages/runtime/src/cli.ts --package hono=npm:hono@5.0.3 --package @hono/node-server=npm:@hono/node-server@2.1.13 --host esbuild --host ws --host node-cron \"${DATA_DIR:-data}/files/platform/server/start.ts\"",
+    "build": "npm run build -w @platform/client",
+    "start": "node packages/bootstrap/src/boot.ts",
     "start:runtime": "node --experimental-vm-modules packages/runtime/src/cli.ts --package hono=npm:hono@5.0.3 --package @hono/node-server=npm:@hono/node-server@2.1.13 --host ws --host node-cron \"${PLATFORM_URL:-http://127.0.0.1:3000}/__platform/files/platform/server/runtime/main.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @platform/client && npm run typecheck -w @platform/bootstrap",
     "runtime": "node --experimental-vm-modules packages/runtime/src/cli.ts"

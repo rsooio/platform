@@ -5,8 +5,22 @@ import { SnapshotService } from '../seed-src/server/snapshot.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
 const seedRoot = path.resolve(import.meta.dirname, '../seed-src');
-const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(repoRoot, 'data');
-const storeFile = path.join(dataDir, 'store.json');
+
+export interface SeedResult {
+  root: string;
+  modules: number;
+  endpoints: number;
+  pages: number;
+  dataDir: string;
+}
+
+export function seedPlatform(dataDirInput?: string): SeedResult {
+  const dataDir = dataDirInput
+    ? path.resolve(dataDirInput)
+    : process.env.DATA_DIR
+      ? path.resolve(process.env.DATA_DIR)
+      : path.join(repoRoot, 'data');
+  const storeFile = path.join(dataDir, 'store.json');
 
 function walk(dir: string, prefix: string, out: Map<string, string>): void {
   if (!fs.existsSync(dir)) return;
@@ -44,8 +58,22 @@ walk(path.join(seedRoot, 'admin'), 'admin', seedFiles);
 fs.mkdirSync(dataDir, { recursive: true });
 const store = new Store(storeFile);
 
-if (!store.find('app', 'platform')) {
+const existingPlatformApp = store.find('app', 'platform');
+if (!existingPlatformApp) {
   store.save({ type: 'app', name: 'platform', config: { title: 'Platform', dependencies: [] }, code: '' });
+} else if (existingPlatformApp.config?.bootstraps || existingPlatformApp.config?.bootstrap) {
+  store.save({
+    id: existingPlatformApp.id,
+    type: 'app',
+    name: existingPlatformApp.name,
+    config: {
+      title: typeof existingPlatformApp.config.title === 'string' ? existingPlatformApp.config.title : 'Platform',
+      dependencies: Array.isArray(existingPlatformApp.config.dependencies)
+        ? existingPlatformApp.config.dependencies
+        : [],
+    },
+    code: existingPlatformApp.code,
+  });
 }
 const adminBootstrapFile = path.join(seedRoot, 'admin-bootstrap.tsx');
 const adminBootstrap = fs.readFileSync(adminBootstrapFile, 'utf8');
@@ -117,6 +145,11 @@ for (const meta of pageMeta) {
 
 const snapshots = new SnapshotService(store, dataDir);
 const working = snapshots.refreshWorking();
-console.log(
-  `[bootstrap] 平台应用初始快照已生成: ${working.root.slice(0, 12)} (${seedFiles.size} 个模块, ${endpointMeta.length} 个接口, ${pageMeta.length} 个页面)`,
-);
+  return {
+    root: working.root,
+    modules: seedFiles.size,
+    endpoints: endpointMeta.length,
+    pages: pageMeta.length,
+    dataDir,
+  };
+}

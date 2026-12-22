@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node src/build-seed.ts",
     "typecheck": "tsc -p tsconfig.admin.json --noEmit"
   },
   "dependencies": {
