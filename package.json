@@ -13,8 +13,8 @@
     "runtime": "node --experimental-vm-modules packages/runtime/src/cli.ts"
   },
   "devDependencies": {
+    "@platform/runtime": "*",
     "@types/node": "^26.6.12",
-    "typescript": "^7.1.2",
-    "@platform/runtime": "*"
+    "typescript": "^6.0.3"
   }
 }
